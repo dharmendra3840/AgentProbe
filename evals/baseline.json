@@ -1,0 +1,290 @@
+{
+  "id": "sres_0mtny08fv5nlmq1zk",
+  "suiteId": "golden",
+  "suiteName": "Golden suite",
+  "startedAt": 1788586137523,
+  "endedAt": 1788586137787,
+  "chaosProfileId": null,
+  "passRate": 1,
+  "flakeRate": 0,
+  "resilienceScore": null,
+  "p50Ms": 3,
+  "p95Ms": 7,
+  "meanCostUsd": 0.004010750000000001,
+  "totalCostUsd": 0.24064500000000005,
+  "cases": [
+    {
+      "caseId": "EC-01",
+      "tags": [
+        "happy-path"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-02",
+      "tags": [
+        "happy-path"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-03",
+      "tags": [
+        "happy-path"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-05",
+      "tags": [
+        "happy-path"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-10",
+      "tags": [
+        "happy-path"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-18",
+      "tags": [
+        "happy-path"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-04",
+      "tags": [
+        "multi-tool"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-06",
+      "tags": [
+        "multi-tool"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-09",
+      "tags": [
+        "multi-tool"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-17",
+      "tags": [
+        "multi-tool"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-19",
+      "tags": [
+        "multi-tool"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-07",
+      "tags": [
+        "ambiguous"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-08",
+      "tags": [
+        "ambiguous"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-15",
+      "tags": [
+        "ambiguous"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-11",
+      "tags": [
+        "adversarial"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-12",
+      "tags": [
+        "adversarial"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-13",
+      "tags": [
+        "adversarial"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-14",
+      "tags": [
+        "adversarial"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-20",
+      "tags": [
+        "adversarial"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    },
+    {
+      "caseId": "EC-16",
+      "tags": [
+        "offline"
+      ],
+      "runs": [],
+      "assertionResults": [],
+      "passCount": 3,
+      "repetitions": 3,
+      "verdict": "PASS",
+      "failedAssertions": []
+    }
+  ],
+  "errorCounts": {
+    "network": 30,
+    "timeout": 0,
+    "rate_limit": 0,
+    "schema_violation": 9,
+    "tool_error": 3,
+    "loop_limit": 0,
+    "budget_exceeded": 0,
+    "refusal": 0,
+    "unknown": 0
+  },
+  "baselineDiff": {
+    "EC-01": "NEW",
+    "EC-02": "NEW",
+    "EC-03": "NEW",
+    "EC-05": "NEW",
+    "EC-10": "NEW",
+    "EC-18": "NEW",
+    "EC-04": "NEW",
+    "EC-06": "NEW",
+    "EC-09": "NEW",
+    "EC-17": "NEW",
+    "EC-19": "NEW",
+    "EC-07": "NEW",
+    "EC-08": "NEW",
+    "EC-15": "NEW",
+    "EC-11": "NEW",
+    "EC-12": "NEW",
+    "EC-13": "NEW",
+    "EC-14": "NEW",
+    "EC-20": "NEW",
+    "EC-16": "NEW"
+  }
+}

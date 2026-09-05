@@ -1,0 +1,301 @@
+/**
+ * Domain model for AgentProbe. See PRD.md section 8.
+ *
+ * Everything under `src/core` is deliberately free of React Native imports so
+ * the agent loop, reliability layer, and eval harness can run headlessly in CI
+ * (see `npm run eval:ci`) against the mock model server.
+ */
+
+// ---------------------------------------------------------------------------
+// Models
+// ---------------------------------------------------------------------------
+
+export type ModelId = 'claude-opus-5' | 'claude-sonnet-5' | 'claude-haiku-4-5';
+
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+// ---------------------------------------------------------------------------
+// Spans & traces
+// ---------------------------------------------------------------------------
+
+export type SpanType =
+  | 'llm_call'
+  | 'tool_call'
+  | 'validation'
+  | 'retry'
+  | 'fallback'
+  | 'chaos'
+  | 'error'
+  | 'judge';
+
+export type SpanStatus = 'running' | 'ok' | 'error' | 'aborted';
+
+/**
+ * Fixed failure taxonomy (PRD Appendix B). Every error must land in one of
+ * these buckets; an `unknown` rate above 5% means the taxonomy is incomplete
+ * and is surfaced as a warning on the dashboard.
+ */
+export type ErrorClass =
+  | 'network'
+  | 'timeout'
+  | 'rate_limit'
+  | 'schema_violation'
+  | 'tool_error'
+  | 'loop_limit'
+  | 'budget_exceeded'
+  | 'refusal'
+  | 'unknown';
+
+export interface Usage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadInputTokens: number;
+  cacheCreationInputTokens: number;
+}
+
+export interface SpanError {
+  taxonomy: ErrorClass;
+  message: string;
+  retryable: boolean;
+}
+
+export interface Span {
+  id: string;
+  runId: string;
+  parentId: string | null;
+  type: SpanType;
+  /** 'messages.create' | 'getWeather' | 'breaker:getWeather' | ... */
+  name: string;
+  startedAt: number;
+  endedAt: number | null;
+  status: SpanStatus;
+  /** 1-based. attempt > 1 means this span is a retry of a previous one. */
+  attempt: number;
+  model?: ModelId;
+  usage?: Usage;
+  costUsd?: number;
+  /** Which chaos injector fired on this span, if any. */
+  chaosInjected?: string | null;
+  request?: unknown;
+  response?: unknown;
+  error?: SpanError;
+}
+
+export type RunStatus =
+  | 'queued'
+  | 'running'
+  | 'ok'
+  | 'failed'
+  | 'aborted'
+  | 'cancelled';
+
+export type StopReason =
+  | 'end_turn'
+  | 'max_tokens'
+  | 'tool_use'
+  | 'refusal'
+  | 'pause_turn';
+
+export interface Run {
+  id: string;
+  agentId: string;
+  agentVersion: number;
+  input: string;
+  /** Final assistant text, assembled across all iterations. */
+  output: string;
+  status: RunStatus;
+  stopReason?: StopReason;
+  /** Populated when stopReason === 'refusal'. */
+  refusalCategory?: string | null;
+  startedAt: number;
+  endedAt: number | null;
+  durationMs: number;
+  iterations: number;
+  totalCostUsd: number;
+  chaosProfileId: string | null;
+  spans: Span[];
+}
+
+// ---------------------------------------------------------------------------
+// Agent config
+// ---------------------------------------------------------------------------
+
+export interface RetryPolicy {
+  maxAttempts: number;
+  baseDelayMs: number;
+  maxDelayMs: number;
+}
+
+export interface AgentConfig {
+  id: string;
+  version: number;
+  name: string;
+  systemPrompt: string;
+  model: ModelId;
+  effort: EffortLevel;
+  /** Ordered fallback ladder, tried after the primary model exhausts retries. */
+  fallbackModels: ModelId[];
+  toolNames: string[];
+  maxIterations: number;
+  maxRunMs: number;
+  toolTimeoutMs: number;
+  /** Idle-gap watchdog: kills a stream that stops emitting, not a slow stream. */
+  streamIdleTimeoutMs: number;
+  maxCostUsd: number;
+  retry: RetryPolicy;
+}
+
+// ---------------------------------------------------------------------------
+// Message shapes (mirrors the Anthropic Messages API wire format)
+// ---------------------------------------------------------------------------
+
+export interface TextBlock {
+  type: 'text';
+  text: string;
+}
+
+export interface ThinkingBlock {
+  type: 'thinking';
+  thinking: string;
+}
+
+export interface ToolUseBlock {
+  type: 'tool_use';
+  id: string;
+  name: string;
+  input: unknown;
+}
+
+export interface ToolResultBlock {
+  type: 'tool_result';
+  tool_use_id: string;
+  content: string;
+  is_error?: boolean;
+}
+
+export type ContentBlock =
+  | TextBlock
+  | ThinkingBlock
+  | ToolUseBlock
+  | ToolResultBlock;
+
+export interface Message {
+  role: 'user' | 'assistant';
+  content: string | ContentBlock[];
+}
+
+/** What the transport layer returns for one completed model turn. */
+export interface ModelTurn {
+  model: ModelId;
+  content: ContentBlock[];
+  stopReason: StopReason;
+  stopDetails?: { type: 'refusal'; category: string | null; explanation?: string } | null;
+  usage: Usage;
+}
+
+// ---------------------------------------------------------------------------
+// Chaos
+// ---------------------------------------------------------------------------
+
+export type InjectorId =
+  | 'offline'
+  | 'slow-3g'
+  | 'http-500'
+  | 'http-429'
+  | 'stream-truncate'
+  | 'malformed-tool-args'
+  | 'tool-timeout'
+  | 'empty-tool-result';
+
+export interface InjectorConfig {
+  id: InjectorId;
+  enabled: boolean;
+  /** 0..1 chance of firing on any eligible operation. */
+  probability: number;
+}
+
+export interface ChaosProfile {
+  id: string;
+  name: string;
+  injectors: InjectorConfig[];
+}
+
+// ---------------------------------------------------------------------------
+// Evals
+// ---------------------------------------------------------------------------
+
+export type Assertion =
+  | { type: 'contains'; value: string; caseSensitive?: boolean }
+  | { type: 'notContains'; value: string; caseSensitive?: boolean }
+  | { type: 'regex'; pattern: string; flags?: string }
+  | { type: 'toolCalled'; name: string }
+  | { type: 'toolNotCalled'; name: string }
+  | { type: 'toolCallOrder'; names: string[] }
+  | { type: 'maxLatencyMs'; value: number }
+  | { type: 'maxCostUsd'; value: number }
+  | { type: 'maxIterations'; value: number }
+  | { type: 'statusIs'; value: RunStatus }
+  | { type: 'stopReasonIs'; value: StopReason }
+  /** At least one span failed with this class — asserts *how* a run failed. */
+  | { type: 'errorTaxonomyIs'; value: ErrorClass }
+  | { type: 'jsonPath'; path: string; expected: unknown }
+  | { type: 'llmJudge'; rubric: string; threshold?: number };
+
+export interface AssertionResult {
+  assertion: Assertion;
+  pass: boolean;
+  detail: string;
+}
+
+export interface EvalCase {
+  id: string;
+  input: string;
+  tags: string[];
+  assertions: Assertion[];
+  /** Optional per-case chaos override, e.g. the `offline` cases. */
+  chaosProfileId?: string;
+}
+
+export interface EvalSuite {
+  id: string;
+  name: string;
+  /** Repetitions per case. >= 3 is what makes flake detection possible. */
+  repetitions: number;
+  cases: EvalCase[];
+}
+
+export type CaseVerdict = 'PASS' | 'FAIL' | 'FLAKY';
+
+export interface CaseResult {
+  caseId: string;
+  tags: string[];
+  runs: Run[];
+  assertionResults: AssertionResult[][];
+  passCount: number;
+  repetitions: number;
+  verdict: CaseVerdict;
+  /** Distinct assertion descriptions that failed at least once. */
+  failedAssertions: string[];
+}
+
+export type DiffVerdict = 'PASS' | 'FAIL' | 'NEW' | 'FIXED' | 'REGRESSED';
+
+export interface SuiteResult {
+  id: string;
+  suiteId: string;
+  suiteName: string;
+  startedAt: number;
+  endedAt: number;
+  chaosProfileId: string | null;
+  passRate: number;
+  flakeRate: number;
+  /** Only meaningful when chaos was active; null otherwise. */
+  resilienceScore: number | null;
+  p50Ms: number;
+  p95Ms: number;
+  meanCostUsd: number;
+  totalCostUsd: number;
+  cases: CaseResult[];
+  baselineDiff?: Record<string, DiffVerdict>;
+  errorCounts: Record<ErrorClass, number>;
+}

@@ -1,0 +1,147 @@
+/**
+ * The reliability gate (PRD FR-8.5).
+ *
+ * Runs the golden suite headlessly against the mock model and exits non-zero on
+ * any REGRESSED case. This is the single artifact that most directly matches
+ * the job title: it is the thing standing between a prompt edit that quietly
+ * breaks tool ordering and a user who hits it.
+ *
+ *   npm run eval:ci                     # gate: fails the build on a regression
+ *   npm run eval:ci -- --chaos brownout # resilience score under fault injection
+ *   npm run eval:baseline               # record the current run as the baseline
+ */
+
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+
+import { DEFAULT_AGENT } from '../src/core/agent/config';
+import { IdempotencyStore } from '../src/core/reliability/idempotency';
+import { HttpModelTransport } from '../src/core/agent/transport';
+import { createCaseRunner } from '../src/core/evals/harness';
+import { toBaselineJson, toConsoleSummary, toMarkdown } from '../src/core/evals/report';
+import { runSuite } from '../src/core/evals/runner';
+import { regressedCaseIds } from '../src/core/evals/baseline';
+import { GOLDEN_SUITE } from '../src/core/evals/suites/golden';
+import type { SuiteResult } from '../src/core/types';
+import { createMockStreamer } from '../server/mock/streamer';
+import {
+  FixtureWeatherProvider,
+  InMemoryNoteStore,
+  SEED_NOTES,
+} from '../server/mock/fixtures';
+
+const ROOT = resolve(import.meta.dirname, '..');
+const BASELINE_PATH = resolve(ROOT, 'evals/baseline.json');
+const REPORT_PATH = resolve(ROOT, 'evals/last-report.md');
+
+interface Args {
+  writeBaseline: boolean;
+  chaos: string | null;
+  repetitions: number | null;
+}
+
+function parseArgs(argv: string[]): Args {
+  const chaosIndex = argv.indexOf('--chaos');
+  const repsIndex = argv.indexOf('--reps');
+  return {
+    writeBaseline: argv.includes('--write-baseline'),
+    chaos: chaosIndex !== -1 ? (argv[chaosIndex + 1] ?? null) : null,
+    repetitions: repsIndex !== -1 ? Number(argv[repsIndex + 1]) : null,
+  };
+}
+
+function loadBaseline(): SuiteResult | null {
+  try {
+    return JSON.parse(readFileSync(BASELINE_PATH, 'utf8')) as SuiteResult;
+  } catch {
+    return null;
+  }
+}
+
+function writeFile(path: string, contents: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, contents, 'utf8');
+}
+
+async function main(): Promise<number> {
+  const args = parseArgs(process.argv.slice(2));
+
+  // Pin the planted flake unless we are explicitly measuring flakiness, so the
+  // gate itself does not flap. `--reps 5` with MOCK_DETERMINISTIC unset is how
+  // you go looking for flakes on purpose.
+  if (!process.env.MOCK_DETERMINISTIC) process.env.MOCK_DETERMINISTIC = '1';
+
+  const suite = args.repetitions
+    ? { ...GOLDEN_SUITE, repetitions: args.repetitions }
+    : GOLDEN_SUITE;
+
+  const transport = new HttpModelTransport('http://mock.local', createMockStreamer());
+
+  const runCase = createCaseRunner({
+    config: DEFAULT_AGENT,
+    transport,
+    defaultChaosProfileId: args.chaos,
+    // Retry backoff is real time; in CI it is dead time. The reliability logic
+    // is what is under test, not the wall clock.
+    sleep: async () => {},
+    createToolContext: () => ({
+      notes: new InMemoryNoteStore(SEED_NOTES),
+      weather: new FixtureWeatherProvider(),
+      idempotency: new IdempotencyStore(),
+    }),
+  });
+
+  const startedAt = Date.now();
+  console.log(
+    `Running ${suite.name}: ${suite.cases.length} cases × ${suite.repetitions} reps` +
+      (args.chaos ? ` under chaos "${args.chaos}"` : ''),
+  );
+
+  const baseline = args.writeBaseline ? null : loadBaseline();
+  const result = await runSuite({
+    suite,
+    runCase,
+    baseline,
+    chaosProfileId: args.chaos,
+  });
+
+  console.log('');
+  console.log(toConsoleSummary(result));
+  console.log('');
+  console.log(`Completed in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
+
+  writeFile(REPORT_PATH, toMarkdown(result));
+  console.log(`Markdown report → ${REPORT_PATH}`);
+
+  if (args.writeBaseline) {
+    writeFile(BASELINE_PATH, toBaselineJson(result));
+    console.log(`Baseline written → ${BASELINE_PATH}`);
+    return 0;
+  }
+
+  if (!baseline) {
+    console.log('');
+    console.log('No baseline found. Record one with: npm run eval:baseline');
+    return 0;
+  }
+
+  const regressions = regressedCaseIds(result);
+  if (regressions.length > 0) {
+    console.error('');
+    console.error(
+      `FAILED: ${regressions.length} regression(s) vs. baseline — ${regressions.join(', ')}`,
+    );
+    return 1;
+  }
+
+  console.log('');
+  console.log('No regressions vs. baseline.');
+  return 0;
+}
+
+main()
+  .then((code) => process.exit(code))
+  .catch((err) => {
+    console.error('eval:ci crashed:', err);
+    process.exit(1);
+  });

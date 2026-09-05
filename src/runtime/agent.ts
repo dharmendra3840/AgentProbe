@@ -1,0 +1,80 @@
+/**
+ * Composition root (PRD section 7).
+ *
+ * The one place where the RN-free core is wired to real devices: SQLite notes,
+ * a live weather API, `expo/fetch` streaming, and the proxy URL. Everything
+ * above this file is testable without a phone; everything below it is a
+ * platform detail. Keeping the seam here is what lets `eval:ci` reuse the exact
+ * same agent loop with different adapters.
+ */
+
+import { DEFAULT_AGENT } from '@/core/agent/config';
+import { HttpModelTransport, type ModelTransport } from '@/core/agent/transport';
+import type { ToolContext } from '@/core/agent/tools';
+import { IdempotencyStore } from '@/core/reliability/idempotency';
+import type { AgentConfig, EffortLevel, ModelId } from '@/core/types';
+
+import { SqliteNoteStore } from './notes';
+import { createInAppMockStreamer } from './mock-transport';
+import { expoStreamer } from './streamer';
+import { OpenMeteoWeatherProvider } from './weather';
+
+export interface RuntimeSettings {
+  baseUrl: string;
+  useMockModel: boolean;
+  model: ModelId;
+  effort: EffortLevel;
+}
+
+// Shared across runs on purpose: geocoding results and note storage are app
+// state, not per-run state.
+const noteStore = new SqliteNoteStore();
+const weatherProvider = new OpenMeteoWeatherProvider();
+
+export function getNoteStore(): SqliteNoteStore {
+  return noteStore;
+}
+
+/**
+ * A fresh idempotency store per run. Keys are only meaningful inside the run
+ * that generated them; carrying them across runs would make a *user's* second,
+ * genuinely-intended "save that note" silently do nothing.
+ */
+export function createToolContext(): ToolContext {
+  return {
+    notes: noteStore,
+    weather: weatherProvider,
+    idempotency: new IdempotencyStore(),
+  };
+}
+
+export function createTransport(settings: RuntimeSettings): ModelTransport {
+  const streamer = settings.useMockModel ? createInAppMockStreamer() : expoStreamer;
+  // The mock never leaves the device, so its base URL is a placeholder.
+  const baseUrl = settings.useMockModel ? 'http://mock.local' : settings.baseUrl;
+  return new HttpModelTransport(baseUrl, streamer);
+}
+
+/** Ordered most to least capable; the fallback ladder only ever walks down it. */
+export const MODEL_LADDER: ModelId[] = [
+  'claude-opus-5',
+  'claude-sonnet-5',
+  'claude-haiku-4-5',
+];
+
+export function fallbacksFor(model: ModelId): ModelId[] {
+  const index = MODEL_LADDER.indexOf(model);
+  // Strictly cheaper models only. Filtering the default list instead would let
+  // a Haiku user fall back *up* onto Opus pricing during an outage — a
+  // reliability mechanism quietly becoming a billing surprise.
+  return index === -1 ? [] : MODEL_LADDER.slice(index + 1);
+}
+
+export function createAgentConfig(settings: RuntimeSettings): AgentConfig {
+  return {
+    ...DEFAULT_AGENT,
+    model: settings.model,
+    effort: settings.effort,
+    fallbackModels: fallbacksFor(settings.model),
+  };
+}
