@@ -63,7 +63,7 @@ export function resolveTools(config: AgentConfig, provided?: ToolDefinition[]): 
 }
 
 export async function runAgent(params: RunAgentParams): Promise<Run> {
-  const { config, input, transport, signal } = params;
+  const { config, input, signal } = params;
   const chaos = params.chaos ?? new ChaosEngine(null, params.random);
   const runId = params.runId ?? newRunId();
 

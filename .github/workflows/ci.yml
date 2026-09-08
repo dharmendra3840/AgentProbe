@@ -1,0 +1,157 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck · Lint · Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      # Coverage thresholds on src/core/reliability and src/core/evals are
+      # enforced by vitest.config.mts, so a drop below 80% fails here.
+      - run: npm run test:coverage
+
+  secrets:
+    name: No shipped secrets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # NFR-2: the API key lives on the proxy, never in the app bundle. A React
+      # Native bundle is readable on any rooted device, so a key committed here
+      # is a published key. Fail the build rather than discover it later.
+      - name: Scan for Anthropic key material
+        run: |
+          if grep -rInE 'sk-ant-[a-zA-Z0-9_-]{8}' \
+              --include='*.ts' --include='*.tsx' --include='*.json' \
+              --include='*.js' --include='*.yml' --include='*.env*' \
+              --exclude-dir=node_modules --exclude-dir=.git . ; then
+            echo "::error::Anthropic API key material found in the repository."
+            exit 1
+          fi
+          echo "No key material found."
+
+  eval:
+    name: Reliability gate (regression suite)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      # 20 cases x 3 repetitions against the in-process mock model: no API
+      # spend, no non-determinism. Exits non-zero on any REGRESSED case.
+      - name: Run golden suite against baseline
+        run: npm run eval:ci
+      - name: Publish report to the job summary
+        if: always()
+        run: cat evals/last-report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-report
+          path: evals/last-report.md
+
+  resilience:
+    name: Resilience under chaos
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      # Informational, not a gate: the resilience score is a measurement, and
+      # gating on it would tempt us to weaken the injectors until it passed.
+      - name: Measure resilience
+        run: |
+          for profile in flaky-network brownout everything; do
+            echo "## Chaos profile: $profile" >> "$GITHUB_STEP_SUMMARY"
+            npm run --silent eval:ci -- --chaos "$profile" | tail -3 \
+              >> "$GITHUB_STEP_SUMMARY" || true
+          done
+
+  bundle:
+    name: Metro bundle (Android)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      # A production export is the cheapest way to catch a broken import or a
+      # module that only resolves in dev — minutes, not an emulator boot.
+      - run: npx expo export --platform android --output-dir dist
+
+  e2e:
+    name: Maestro E2E (Android emulator)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+
+      # Maestro drives a real installed app, so it needs a real APK. Prebuild
+      # generates the native project, then Gradle builds it.
+      - name: Generate the native Android project
+        run: npx expo prebuild --platform android --no-install
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --no-daemon
+        working-directory: android
+
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install Maestro
+        run: |
+          curl -Ls "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Run flows on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: |
+            adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+            maestro test .maestro/
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: maestro-debug
+          path: ~/.maestro/tests

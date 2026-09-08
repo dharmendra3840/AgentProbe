@@ -172,7 +172,7 @@ export const radius = {
 
 export const type = {
   title: { fontSize: 26, fontWeight: '700' as const, letterSpacing: -0.4 },
-  heading: { fontSize: 17, fontWeight: '650' as const, letterSpacing: -0.2 },
+  heading: { fontSize: 17, fontWeight: '600' as const, letterSpacing: -0.2 },
   body: { fontSize: 15, fontWeight: '400' as const },
   label: { fontSize: 13, fontWeight: '600' as const },
   caption: { fontSize: 12, fontWeight: '500' as const },

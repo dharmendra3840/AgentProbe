@@ -169,9 +169,17 @@ function extractSave(text: string): Intent['save'] {
     return { title: '', body: 'hello' };
   }
 
-  const title = (titled?.[1] ?? called?.[1] ?? '').trim();
+  const explicit = (titled?.[1] ?? called?.[1] ?? '').trim();
+  // No explicit title: name it after whatever is being saved. Falling back to
+  // the literal word "Note" reads as a bug rather than a default.
+  const cities = extractCities(text);
+  const derived = /\bweather\b/i.test(text) && cities.length
+    ? `${cities[0]} weather`
+    : extractExpression(text)
+      ? 'Calculation'
+      : 'Note';
   return {
-    title: title || 'Note',
+    title: explicit || derived,
     body: bodyMatch?.[1]?.trim() ?? null,
   };
 }
@@ -225,9 +233,9 @@ function describeWeather(payload: Record<string, unknown>): string {
   // The null-temperature branch (EC-13). Interpolating a null straight into a
   // sentence is what produces "It is undefined degrees" in a real app.
   if (temperature === null || temperature === undefined) {
-    return `${location}: no temperature reading available, conditions ${conditions}`;
+    return `${location}: no temperature reading available, conditions ${conditions}.`;
   }
-  return `${location}: ${temperature}°${unit}, ${conditions}`;
+  return `${location}: ${temperature}°${unit}, ${conditions}.`;
 }
 
 export function planTurn(messages: WireMessage[]): PlannedTurn {

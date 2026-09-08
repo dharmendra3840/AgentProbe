@@ -153,7 +153,7 @@ export function StatTile({
     <View
       style={{
         flex: 1,
-        minWidth: 96,
+        minWidth: 74,
         backgroundColor: emphasis ? theme.accentMuted : theme.surfaceAlt,
         borderRadius: radius.md,
         padding: space.md,

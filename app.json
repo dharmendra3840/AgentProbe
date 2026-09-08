@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "agentprobe",
+    "name": "AgentProbe",
     "slug": "agentprobe",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -8,7 +8,9 @@
     "scheme": "agentprobe",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "bundleIdentifier": "com.emergent.agentprobe",
+      "supportsTablet": true
     },
     "android": {
       "adaptiveIcon": {
@@ -17,7 +19,8 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.emergent.agentprobe"
     },
     "web": {
       "output": "static",
@@ -39,6 +42,10 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "description": "On-device reliability console for mobile AI agents.",
+    "runtimeVersion": {
+      "policy": "appVersion"
     }
   }
 }

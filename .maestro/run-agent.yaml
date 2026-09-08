@@ -1,0 +1,13 @@
+appId: com.emergent.agentprobe
+---
+- launchApp:
+    clearState: true
+- assertVisible: "Agent"
+- tapOn:
+    id: "agent-prompt"
+- inputText: "What's the weather in Delhi?"
+- tapOn: "Run"
+- extendedWaitUntil:
+    visible: "Live trace"
+    timeout: 30000
+- assertVisible: "Open trace"

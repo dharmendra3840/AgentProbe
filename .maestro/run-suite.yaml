@@ -1,0 +1,11 @@
+appId: com.emergent.agentprobe
+---
+- launchApp:
+    clearState: true
+- tapOn: "Evals"
+- assertVisible: "Run golden suite"
+- tapOn: "Run golden suite"
+- extendedWaitUntil:
+    visible: "Result"
+    timeout: 240000
+- assertVisible: "Pass rate"

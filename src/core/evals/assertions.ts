@@ -9,8 +9,7 @@
  * at what cost.
  */
 
-import type { Run, Span } from '../types';
-import type { Assertion, AssertionResult } from '../types';
+import type { Assertion, AssertionResult, Run, Span } from '../types';
 
 export interface JudgeVerdict {
   pass: boolean;

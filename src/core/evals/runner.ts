@@ -10,9 +10,8 @@
  * testable without a model and the CI entrypoint can drive it against fixtures.
  */
 
-import { emptyErrorCounts } from '../taxonomy';
 import { newSuiteResultId } from '../ids';
-import { isCancellation } from '../taxonomy';
+import { emptyErrorCounts, isCancellation } from '../taxonomy';
 import type {
   AssertionResult,
   CaseResult,

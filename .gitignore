@@ -44,3 +44,13 @@ example
 # generated native folders
 /ios
 /android
+
+# generated eval artifacts — the baseline IS committed, the report is not
+evals/last-report.md
+
+# editor / assistant tooling
+.claude/
+.vscode/
+
+# windows shell crash dumps
+*.stackdump

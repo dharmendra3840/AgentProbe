@@ -1,56 +1,239 @@
-# Welcome to your Expo app 👋
+# AgentProbe
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+**An on-device reliability console for mobile AI agents.**
 
-## Get started
+A React Native app that runs a real tool-calling AI agent on your phone — and then deliberately attacks it. It traces every step, injects faults, replays a golden eval suite, detects flaky runs, and blocks regressions in CI.
 
-1. Install dependencies
+It is a chat app and a test harness for chat apps at the same time.
 
-   ```bash
-   npm install
-   ```
+<p>
+  <img alt="tests" src="https://img.shields.io/badge/tests-214%20passing-2ea44f">
+  <img alt="coverage" src="https://img.shields.io/badge/core%20coverage-91%25-2ea44f">
+  <img alt="resilience" src="https://img.shields.io/badge/resilience%20under%20chaos-80--100%25-blue">
+  <img alt="platforms" src="https://img.shields.io/badge/platform-Android%20%7C%20iOS-lightgrey">
+  <img alt="license" src="https://img.shields.io/badge/license-MIT-blue">
+</p>
 
-2. Start the app
+---
 
-   ```bash
-   npx expo start
-   ```
+## Try it in 60 seconds
 
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+**No API key. No network. Nothing to configure.** The app ships a scripted model that runs on the device, so the full agent loop — tool calls, retries, traces — works offline out of the box.
 
 ```bash
-npm run reset-project
+git clone https://github.com/dharmendra3840/AgentProbe.git
+cd AgentProbe
+npm install
+npm start          # then press 'a' for Android, 'i' for iOS
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+Then, in the app:
 
-### Other setup steps
+1. **Agent tab** → tap the suggestion *"What's the weather in Delhi, save it as a note…"* → **Run**. Watch the timeline build live as it happens.
+2. Tap any bar in the timeline to see the raw request and response, token counts, and cost.
+3. **Chaos tab** → pick **Brownout** (40% HTTP 500s, 20% stream truncation) → run the same prompt again. The trace now shows a retry, a breaker trip, and a fallback to a cheaper model — with the same correct answer.
+4. **Evals tab** → **Run golden suite**. 20 cases × 3 repetitions, with any flaky case called out in amber.
+5. **Dashboard tab** → pass-rate trend, latency percentiles, and a ranked chart of failure classes.
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+> Prefer not to build it? Grab the APK from [**Releases**](https://github.com/dharmendra3840/AgentProbe/releases) and install it directly on any Android device.
 
-## Learn more
+To drive a **live** model instead of the scripted one, see [Using a real model](#using-a-real-model) below.
 
-To learn more about developing your project with Expo, look at the following resources:
+---
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+## Why this exists
 
-## Join the community
+Mobile AI agents fail in ways ordinary tests never catch.
 
-Join our community of developers creating universal apps.
+| The failure | What it looks like |
+|---|---|
+| **Non-determinism** | The same prompt takes a different route next run. A bug that appears 1 time in 5 looks like "it works" when you test it by hand. |
+| **The network is hostile** | Phones move through tunnels, lifts and 3G. A 40-second streaming call is not a safe assumption — and the faults that reach users are *intermittent*, not total. |
+| **Tool contracts drift** | The model sends `{"city": "Delhi"}` when the schema says `location`. Your code reads `undefined` and either crashes or reports the weather for nowhere, confidently. |
+| **Wrong answers leave no artifact** | A user says "it gave me the wrong answer." No trace, no span timings, no record of what each tool returned. You cannot reproduce it, so you guess. |
+| **Cost and latency regress silently** | A prompt edit adds a round trip or doubles token spend. Nothing fails. Nobody notices until the invoice. |
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+Web teams have tracing and eval tooling for this. On mobile you mostly have a console log and hope.
+
+**Why "just write tests" isn't enough:** a normal test asserts on output text, which is a weak signal for an agent. It can reach the right answer by the wrong route — three retries, a duplicate write, a tool it shouldn't have touched — and *that route* is what breaks next week. So AgentProbe's assertions read the **trace**, not the prose: which tools ran, in what order, how many turns, at what cost. And every case runs N times, because one run of a non-deterministic system is an anecdote.
+
+---
+
+## What makes it different
+
+**1. The agent runs on the device — and so does the harness.**
+Most agent-eval tooling is server-side Python. Here the agent loop, the reliability layer, and the eval harness all run on the phone, and the *same modules* run headlessly in CI. Not a reimplementation — the same code with different adapters.
+
+**2. Chaos engineering applied to an agent's tool layer.**
+Eight injectors that can drop the network, return 500s and 429s, cut an SSE stream mid-message, corrupt the arguments the model produced, stall a tool, or return a null payload. Each fired injector is **stamped onto the span it hit**, which turns "the agent recovered" from a claim into a fact you can point at.
+
+**3. Flakiness is a first-class verdict.**
+Every case reports `PASS`, `FAIL`, or **`FLAKY`**. And a case that was green and is now flaky counts as a **regression** — because a 2-of-3 pass rate is a bug that ships two thirds of the time.
+
+**4. Assertions about behaviour, not wording.**
+14 assertion types, most of them structural: `toolCallOrder([getWeather, saveNote])`, `maxIterations(3)`, `maxCostUsd(0.02)`, `errorTaxonomyIs(network)`. You can assert an agent *didn't* call a tool — which is how you test that it asks instead of guessing.
+
+**5. A CI gate that actually gates.**
+`npm run eval:ci` runs 60 agent turns in under a second at **zero API cost** and exits non-zero if a previously passing case degrades.
+
+---
+
+## Measured results
+
+Every number below came from running the code, not from an estimate.
+
+| Metric | Result |
+|---|---|
+| Golden suite pass rate, no chaos | **100%** (20/20) |
+| Resilience — `flaky-network` (30% 500s, 40% slow-3G) | **100%** |
+| Resilience — `brownout` (40% 500s, 20% 429s, 20% truncation) | **100%** |
+| Resilience — `everything` (30% of all 7 injectors) | **80%** |
+| Unit tests | **214 passing** |
+| Coverage — `src/core/reliability/**` | 91.9% stmts · 88.9% branches |
+| Coverage — `src/core/evals/**` | 95.8% stmts · 82.3% branches |
+| Android production bundle | 1,544 modules |
+
+**The 80% is the honest number and the most informative one.** The `everything` profile corrupts tool *semantics* — malformed arguments, null payloads, stalled calls — and no retry policy recovers from a tool that returns the wrong answer. Network faults are fully recoverable; corrupted tool contracts are not. Making that number 100% would have meant weakening the injectors until it looked good.
+
+---
+
+## The reliability gate
+
+```bash
+npm run eval:baseline   # record current behaviour as the baseline
+npm run eval:ci         # exits non-zero on any REGRESSED case
+```
+
+Runs 20 cases × 3 repetitions against an in-process scripted model: no API spend, no non-determinism, ~0.3s. That combination is what makes it a *gate* rather than a report — a suite that costs money gets run rarely, and a suite whose failures might be the model's mood gets ignored.
+
+```bash
+npm run eval:ci -- --chaos brownout                # resilience under fault injection
+MOCK_DETERMINISTIC=0 npm run eval:ci -- --reps 5   # go looking for flakes on purpose
+```
+
+That last command is the interesting one:
+
+```
+🔴 REGRESSED EC-09  1/5
+pass 95.0% · flake 5.0% · p95 6ms · $0.3995
+FAILED: 1 regression(s) vs. baseline — EC-09
+```
+
+`EC-09` passed 1 time in 5. Run it once and there's a good chance you ship it believing it works.
+
+---
+
+## Using a real model
+
+The API key **never touches the device**. A React Native bundle is readable on any rooted phone, so anything inlined at build time is published. Instead, a small proxy holds the key server-side:
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...   # your key, on your machine only
+npm run proxy                          # http://localhost:8787
+```
+
+Then turn off *Mock model* in the app and point `baseUrl` at the proxy. On a physical device use your machine's LAN address, not `localhost`.
+
+The proxy also enforces a **model allowlist** and an **output-token cap** — guardrails a client cannot be trusted with, because a modified client should not be able to bill the account for a 128K completion on a model nobody approved.
+
+---
+
+## How it works
+
+```
+┌──────────────────────── React Native (Expo) ────────────────────────┐
+│  UI          Agent │ Traces │ Evals │ Chaos │ Dashboard            │
+│  ───────────────────────────────────────────────────────────────────│
+│  State       Zustand stores  ·  SQLite persistence                 │
+│  ───────────────────────────────────────────────────────────────────│
+│  Agent core  agentLoop() → streamClient() → toolRegistry()         │
+│              ↑ emits spans to the Tracer on every state change     │
+│  ───────────────────────────────────────────────────────────────────│
+│  Reliability retry · circuitBreaker · timeout · fallback           │
+│              idempotency · offlineQueue · budgetGuard              │
+│  ───────────────────────────────────────────────────────────────────│
+│  Chaos       transport interceptor (fault injection)               │
+│  ───────────────────────────────────────────────────────────────────│
+│  Evals       suiteRunner · assertions · flakeDetector · baselineDiff│
+└──────────────────────────────┬──────────────────────────────────────┘
+                               │ SSE
+                ┌──────────────▼──────────────┐
+                │  Proxy (Hono, ~150 LOC)     │
+                │  holds ANTHROPIC_API_KEY    │
+                │  → Anthropic Messages API   │
+                └─────────────────────────────┘
+```
+
+### The one constraint everything hangs off
+
+**Everything under [`src/core/`](src/core/) is free of React Native imports.**
+
+That single rule is why the agent loop, the reliability layer, and the eval harness all run headlessly in CI against *the same code paths the phone executes* — no stubbed transport, no mocked loop, no parallel implementation to drift. The only platform seam is [`src/runtime/`](src/runtime/), which supplies SQLite, a live weather API, and streaming `fetch`.
+
+That last one matters more than it looks: React Native's global `fetch` **buffers** the whole response. Point the transport at it and a streaming API silently becomes a blocking one — no live timeline, and an idle watchdog that never sees a chunk. So the app injects an [`expo/fetch`-based streamer](src/runtime/streamer.ts) instead.
+
+### The four tools, and why these four
+
+| Tool | Kind | Why it's in the set |
+|---|---|---|
+| `getWeather` | Network | Can be slow, can 500, can go offline |
+| `searchNotes` | Local read | Fast, fails only on a corrupt DB |
+| `saveNote` | Local **write** | Side-effecting — the one place a retry can do real damage, which is what forces idempotency |
+| `calculate` | Pure | Deterministic; any failure here is our bug |
+
+Four chat toys would prove nothing. Network / read / write / pure covers every failure class, which is what makes each reliability mechanism observable in a three-minute demo.
+
+---
+
+## Repository map
+
+| Path | What's there |
+|---|---|
+| [`src/core/`](src/core/) | The RN-free core: agent loop, reliability, chaos, evals, tracer |
+| [`src/core/reliability/`](src/core/reliability/) | Retry, circuit breaker, timeouts, budget, idempotency |
+| [`src/core/evals/`](src/core/evals/) | Suite runner, 14 assertion types, baseline diff, golden suite |
+| [`src/core/chaos/`](src/core/chaos/) | 8 fault injectors, 6 profiles |
+| [`src/runtime/`](src/runtime/) | The four platform adapters (SQLite, weather, streamer, composition root) |
+| [`src/app/`](src/app/) | Five screens plus the trace detail route (Expo Router) |
+| [`server/proxy.ts`](server/proxy.ts) | The key-holding proxy |
+| [`server/mock/`](server/mock/) | The scripted model that makes CI free and deterministic |
+| [`scripts/eval-ci.ts`](scripts/eval-ci.ts) | The regression gate |
+| [`.maestro/`](.maestro/) | Three E2E flows |
+| **[`RELIABILITY.md`](RELIABILITY.md)** | **Design rationale for every mechanism: failure → mechanism → evidence** |
+| [`PRD.md`](PRD.md) | The spec this was built against, unchanged |
+
+---
+
+## Scripts
+
+| Command | Purpose |
+|---|---|
+| `npm start` | Expo dev server |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm run lint` | ESLint |
+| `npm test` | 214 unit tests (Vitest) |
+| `npm run test:coverage` | Coverage with enforced thresholds |
+| `npm run eval:ci` | Regression gate |
+| `npm run eval:baseline` | Record a baseline |
+| `npm run proxy` | Key-holding proxy for live models |
+| `npm run mock:server` | Standalone mock model server |
+
+---
+
+## Known limits
+
+Stated plainly rather than left to be discovered. Full detail in [RELIABILITY.md](RELIABILITY.md).
+
+- **The `everything` chaos profile scores 80%, not 100%** — it corrupts tool semantics, which no retry policy can recover from.
+- **The mock model cannot measure model quality.** It tests everything *around* the model — the SSE parser, turn-taking, retry sequencing, schema validation, idempotency, budgets. Live-model evaluation belongs in a nightly job, which isn't built.
+- **`llmJudge` fails closed** — implemented and tested, but no judge is wired by default, so a suite using it reports "no judge configured" rather than silently passing.
+- **Chaos probabilities are six presets**, not per-injector sliders.
+- **No remote crash sink.** Crashes are captured to an in-app log with the active run ID and rendered by the error boundary; Sentry is not connected.
+
+## Tech
+
+Expo SDK 57 · React Native 0.86 · React 19.2 · TypeScript 6 (strict) · Expo Router · Zustand · Zod · expo-sqlite · react-native-svg · Vitest · Maestro · Hono
+
+## Licence
+
+MIT — see [LICENSE](LICENSE).

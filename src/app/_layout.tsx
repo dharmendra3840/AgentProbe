@@ -8,8 +8,7 @@
  */
 
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
-import { Tabs } from 'expo-router';
+import { DarkTheme, DefaultTheme, Tabs, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
@@ -61,8 +60,9 @@ export default function RootLayout() {
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <Tabs
         screenOptions={{
-          headerStyle: { backgroundColor: theme.bg },
-          headerTitleStyle: { color: theme.text },
+          // Each screen draws its own <Title>; the navigator header would be a
+          // second copy of the same word stacked above it.
+          headerShown: false,
           headerShadowVisible: false,
           tabBarActiveTintColor: theme.accent,
           tabBarInactiveTintColor: theme.textFaint,
