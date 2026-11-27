@@ -157,6 +157,18 @@ export interface TextBlock {
 export interface ThinkingBlock {
   type: 'thinking';
   thinking: string;
+  /**
+   * Opaque integrity token the API issues with every thinking block. It has to
+   * travel back unchanged on the next request — a thinking block replayed
+   * without it is rejected with a 400, which ends a tool loop on turn two.
+   */
+  signature?: string;
+}
+
+/** Thinking the API withheld; replayed verbatim, never read. */
+export interface RedactedThinkingBlock {
+  type: 'redacted_thinking';
+  data: string;
 }
 
 export interface ToolUseBlock {
@@ -176,6 +188,7 @@ export interface ToolResultBlock {
 export type ContentBlock =
   | TextBlock
   | ThinkingBlock
+  | RedactedThinkingBlock
   | ToolUseBlock
   | ToolResultBlock;
 

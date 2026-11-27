@@ -9,6 +9,7 @@ import {
   getWeatherTool,
   saveNoteTool,
   searchNotesTool,
+  toStrictJsonSchema,
   toWireTool,
   toolByName,
   type ToolContext,
@@ -122,6 +123,55 @@ describe('wire format', () => {
     expect(wire.strict).toBe(true);
     expect(wire.input_schema.additionalProperties).toBe(false);
     expect(Object.keys(wire.input_schema.properties as object)).toContain('location');
+  });
+
+  it('sends only JSON Schema keywords that strict tool use accepts', () => {
+    const unsupported = [
+      'minLength',
+      'maxLength',
+      'minimum',
+      'maximum',
+      'multipleOf',
+      'default',
+      '$schema',
+    ];
+
+    // Zod emits these for every .min()/.max()/.default(). A strict tool
+    // definition that carries one is rejected with a 400 before the model runs,
+    // so this is the difference between the live path working and not.
+    for (const tool of BUILT_IN_TOOLS) {
+      const serialized = JSON.stringify(toWireTool(tool).input_schema);
+      for (const keyword of unsupported) {
+        expect(serialized, `${tool.name} leaks ${keyword}`).not.toContain(`"${keyword}":`);
+      }
+    }
+  });
+
+  it('moves a stripped constraint into the description instead of losing it', () => {
+    const properties = toWireTool(saveNoteTool).input_schema.properties as Record<
+      string,
+      { description?: string }
+    >;
+    expect(properties.title.description).toMatch(/maxLength: 120/);
+    expect(properties.idempotencyKey.description).toMatch(/Stable key/);
+    expect(properties.idempotencyKey.description).toMatch(/minLength: 8/);
+  });
+
+  it('still enforces the stripped constraints at runtime', () => {
+    // The wire schema guarantees shape; Zod keeps guaranteeing the limits.
+    expect(saveNoteTool.schema.safeParse({ title: '', body: 'x', idempotencyKey: '12345678' }).success).toBe(false);
+    expect(searchNotesTool.schema.safeParse({ query: 'a', limit: 99 }).success).toBe(false);
+  });
+
+  it('does not delete a property that is merely named like a keyword', () => {
+    const schema = toStrictJsonSchema({
+      type: 'object',
+      properties: { default: { type: 'string', minLength: 2 }, maximum: { type: 'number' } },
+      required: ['default'],
+    }) as { properties: Record<string, unknown>; additionalProperties: boolean };
+
+    expect(Object.keys(schema.properties)).toEqual(['default', 'maximum']);
+    expect(schema.additionalProperties).toBe(false);
   });
 
   it('exposes every built-in tool by name', () => {

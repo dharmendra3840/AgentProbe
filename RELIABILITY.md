@@ -42,7 +42,9 @@ Invalid arguments — fix these and call the tool again: location: Required
 
 That string is chosen for a reason: "Invalid input" produces another invalid call; naming the field produces a correct one. The repair attempt is its own `validation` span.
 
-**Evidence.** `EC-15` feeds a note with an empty title and asserts the run still ends `ok`. `tool-runner.test.ts` asserts the returned error mentions the field and that a `validation` span carries `schema_violation`.
+**The strict subset.** `strict: true` accepts only part of JSON Schema: no length or range limits (`minLength`, `maximum`, …) and no `default`. Zod emits those for every `.min()`, `.max()` and `.default()`, and a request carrying one is rejected with a 400 before the model runs — so the wire schema is rewritten into the accepted subset (`toStrictJsonSchema`). Each removed constraint moves into the property's description, so the model is still told the rule, and the original Zod schema still enforces it on the way back in. The wire schema guarantees shape; Zod guarantees the limits.
+
+**Evidence.** `EC-15` feeds a note with an empty title and asserts the run still ends `ok`. `tools.test.ts` asserts no built-in tool sends an unsupported keyword and that the stripped limits are still enforced at runtime. `tool-runner.test.ts` asserts the returned error mentions the field and that a `validation` span carries `schema_violation`.
 
 > **The contract of `executeToolCall` is that it never throws for a tool failure.** An exception ends the run; a returned error is a conversation. Cancellation is the one exception, because the user asked for it.
 
@@ -96,6 +98,10 @@ Breakers are per tool name, so one sick tool cannot disable the others.
 
 What separates a healthy long stream from a dead one is the *gap between chunks*, not the total duration.
 
+**Cancellation settles the race.** Pressing Stop rejects a pending tool call immediately instead of only forwarding an abort signal, because plenty of work cannot observe one (a SQLite write, a stalled tool) and would otherwise hold Stop for the full ten seconds. The same applies to retry backoff and to injected latency: every wait in the loop is interruptible.
+
+**A timed-out tool never runs late.** The `tool-timeout` injector used to sleep past the timeout and then fall through to the real tool — so a `saveNote` reported to the model as timed out would wake up seconds later and write the note anyway. A stall now only ever ends by rejecting.
+
 `Deadline` clamps every per-operation timeout so it can never outlive the run — a 10s tool timeout inside 100ms of remaining budget becomes 100ms — and never clamps to zero, which would make every call insta-timeout.
 
 **Evidence.** `timeout.test.ts` runs a stream for 160ms with a 50ms idle window and asserts the watchdog never fires:
@@ -117,7 +123,11 @@ Two guards:
 - **Only infrastructure failures earn a fallback** (`network`, `timeout`, `rate_limit`). A refusal or a schema violation would fail identically on a cheaper model, so spending three models on it is pure waste.
 - **The ladder only ever walks *down*.** If the user selected Haiku, an outage must not silently escalate them onto Opus pricing — a reliability mechanism quietly becoming a billing surprise.
 
-**Evidence.** `loop.test.ts` asserts the call sequence is `[opus, opus, opus, sonnet]`, that a `schema_violation` produces exactly one call and no ladder walk, and that a total outage produces exactly 9 calls (3 models × 3 attempts) before failing.
+**Each rung gets the request it accepts.** Adaptive thinking and `output_config.effort` exist on Opus 5 and Sonnet 5; Haiku 4.5 rejects both with a 400. One fixed request body would make the last rung — the one that only runs during an outage — fail every time, for a reason unrelated to the outage. `buildRequestBody` leaves both out for Haiku, and drops earlier models' thinking blocks from the history it sends there.
+
+**Thinking blocks go back intact.** On the models that think, each thinking block arrives with a signature and must be returned unchanged on the next request. The stream accumulator keeps it (`signature_delta`); dropping it would 400 the second turn of every tool loop.
+
+**Evidence.** `transport.test.ts` asserts the body per model. `loop.test.ts` asserts the call sequence is `[opus, opus, opus, sonnet]`, that a `schema_violation` produces exactly one call and no ladder walk, and that a total outage produces exactly 9 calls (3 models × 3 attempts) before failing.
 
 ---
 
@@ -126,6 +136,8 @@ Two guards:
 **The failure.** With no connectivity, a run burns three retries and a full fallback ladder to arrive at a certain failure. The user watches a spinner for 20 seconds to be told what was knowable immediately.
 
 **The mechanism.** When the device is offline, record the intent, mark it `queued`, and dispatch on reconnect via `Network.addNetworkStateListener`. Anything queued while the app was closed goes out on next launch.
+
+Draining the queue is single-flight. Connectivity listeners fire more than once per reconnect and launch triggers a drain too; without a lock each caller reads the same queue and dispatches every entry again — repeating the user's request and its side effects. An entry is also removed *before* it runs: if the app dies mid-run, a run that is lost can be re-sent by the user, while a run that executes twice cannot be taken back.
 
 Only `isInternetReachable === false` counts as offline — the field is `undefined` on some platforms, and treating that as offline would queue everything on a good link.
 
@@ -141,7 +153,9 @@ Only `isInternetReachable === false` counts as offline — the field is `undefin
 
 Failures are deliberately **not** cached: a write that failed must stay retryable.
 
-**Evidence.** `idempotency.test.ts` asserts one write for two identical calls, `replays` counting, and that a rejected call followed by a successful one performs the write exactly once. `tools.test.ts` asserts the note count does not increase on replay.
+Overlapping calls share one write. Tool calls from a single model turn run concurrently, so two `saveNote` blocks with the same key both start before either finishes. A store that only remembers *completed* writes lets both through; this one tracks writes in flight, and the second call waits for the first.
+
+**Evidence.** `idempotency.test.ts` asserts one write for two identical calls, one write for two *overlapping* calls, `replays` counting, and that a rejected call followed by a successful one performs the write exactly once. `tools.test.ts` asserts the note count does not increase on replay.
 
 ---
 
@@ -192,11 +206,13 @@ The fix is one decision per stream instead of one per chunk:
 // chunks truncates 99.9% of streams, which silently turns a mild fault
 // profile into a total outage and makes the resilience score meaningless.
 const truncateAfterChunks = chaos.shouldTruncateStream()
-  ? 1 + Math.floor(Math.random() * 4)
+  ? 1 + chaos.randomInt(4)
   : Number.POSITIVE_INFINITY;
 ```
 
-Resilience went from 8.3% → 100% on `brownout`. The reliability layer had been working the whole time; the *measurement* was wrong.
+Resilience went from 8.3% to the high nineties on `brownout`. The reliability layer had been working the whole time; the *measurement* was wrong.
+
+That figure is a distribution, not a constant: the injectors are random, so eighty consecutive runs of the same code average 98% and range from 93% to 100%. A single run printing 100% is one sample.
 
 This is the failure mode the whole project is about. A number that looks authoritative and is quietly meaningless is more dangerous than no number, and the only reason it got caught is that 8.3% was implausible enough to investigate.
 
@@ -206,8 +222,9 @@ This is the failure mode the whole project is about. A number that looks authori
 
 Honest limits, so nobody has to discover them:
 
-- **The `everything` chaos profile scores 80%, not 100%.** It corrupts tool *semantics* — malformed arguments, null payloads, stalled calls. No retry policy recovers from a tool that returns the wrong answer, and claiming otherwise would require weakening the injectors until the number looked good.
+- **The `everything` chaos profile averages 77%, not 100%** (65–85% across 80 runs). It corrupts tool *semantics* — malformed arguments, null payloads, stalled calls. No retry policy recovers from a tool that returns the wrong answer, and claiming otherwise would require weakening the injectors until the number looked good.
 - **`llmJudge` fails closed.** The assertion type is implemented and tested, but no judge is wired by default, so a suite using it reports `no judge configured` rather than silently passing.
 - **Chaos probabilities are preset, not per-injector sliders.** Six profiles cover the demo and the CI matrix; arbitrary per-injector tuning (FR-5.2) is not built.
-- **Sentry is not wired** (FR-7.3). Crashes are captured to an in-app log with the active run ID and rendered by the error boundary, which is enough on a device with no debugger attached — but there is no remote sink.
+- **Sentry is not wired** (FR-7.3). Crashes are written to a local log with the active run ID, persisted across restarts, and listed on the Dashboard — enough on a device with no debugger attached, but there is no remote sink.
+- **A stopped suite is not a result.** Stopping a suite part-way shows the cases that finished, marked partial; it is not saved to history and cannot become the baseline. The interrupted repetition is discarded rather than scored, so pressing Stop cannot manufacture a regression.
 - **The offline queue is app-layer, not harness-layer.** `EC-16` therefore asserts a fast classified failure rather than a `queued` status, which is a documented deviation from the PRD's Appendix A.

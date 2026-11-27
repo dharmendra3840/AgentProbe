@@ -114,6 +114,12 @@ export async function runSuite(params: RunSuiteParams): Promise<SuiteResult> {
         throw err;
       }
 
+      // The agent loop reports cancellation as a `cancelled` Run rather than
+      // by throwing. Scoring that run would fail its assertions and record a
+      // FAIL — or a REGRESSED against the baseline — for a case that never
+      // finished. A stopped suite must not manufacture a regression.
+      if (signal?.aborted && run.status === 'cancelled') break;
+
       const results = await evaluateAssertions(evalCase.assertions, run, judge);
       const allPassed = results.every((result) => result.pass);
       if (allPassed) passCount += 1;
@@ -123,6 +129,10 @@ export async function runSuite(params: RunSuiteParams): Promise<SuiteResult> {
       assertionResults.push(results);
       completedRuns += 1;
     }
+
+    // Cancelled before a single repetition completed: there is nothing to
+    // report for this case, and a zero-run entry would read as a failure.
+    if (runs.length === 0 && signal?.aborted) break;
 
     const failedAssertions = [
       ...new Set(

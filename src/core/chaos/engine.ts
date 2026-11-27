@@ -17,11 +17,7 @@ export class ChaosError extends AgentError {
   readonly injector: InjectorId;
 
   constructor(injector: InjectorId, taxonomyMessage: string, status?: number) {
-    super(
-      status === 429 ? 'rate_limit' : status && status >= 500 ? 'network' : 'network',
-      taxonomyMessage,
-      { status },
-    );
+    super(status === 429 ? 'rate_limit' : 'network', taxonomyMessage, { status });
     this.name = 'ChaosError';
     this.injector = injector;
   }
@@ -49,6 +45,15 @@ export class ChaosEngine {
     return [...this.byId.values()].some(
       (injector) => injector.enabled && injector.probability > 0,
     );
+  }
+
+  /**
+   * Integer in `[0, maxExclusive)` from the engine's own generator. Anything
+   * chaos decides goes through here, so a seeded engine is reproducible end to
+   * end instead of reproducible except for the parts that called Math.random.
+   */
+  randomInt(maxExclusive: number): number {
+    return Math.min(maxExclusive - 1, Math.floor(this.random() * maxExclusive));
   }
 
   /** Rolls the dice for one injector. */
@@ -194,6 +199,24 @@ export const CHAOS_PROFILES: ChaosProfile[] = [
     ),
   },
 ];
+
+/** One line on what each preset is for — what you would say when picking it. */
+export const PROFILE_DESCRIPTIONS: Record<string, string> = {
+  none: 'Requests and tools behave normally.',
+  offline: 'Every model request fails as if the device had no connection.',
+  'flaky-network': 'Intermittent server errors on a slow link — a train through a tunnel.',
+  brownout: 'A provider having a bad day: errors, rate limits and streams cut mid-message.',
+  'hostile-tools':
+    'The network is fine but the tools are not: bad arguments, null results, stalls.',
+  everything: 'Every injector except offline, each firing 30% of the time.',
+};
+
+/** The injectors of a profile that can actually fire. */
+export function activeInjectors(profile: ChaosProfile | null): InjectorConfig[] {
+  return (profile?.injectors ?? []).filter(
+    (injector) => injector.enabled && injector.probability > 0,
+  );
+}
 
 export function findProfile(id: string | null | undefined): ChaosProfile | null {
   if (!id || id === 'none') return null;

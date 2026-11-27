@@ -31,7 +31,21 @@ export async function withTimeout<T>(
   outerSignal?: AbortSignal,
 ): Promise<T> {
   const controller = new AbortController();
-  const onOuterAbort = () => controller.abort();
+  let rejectCancelled: ((err: CancelledError) => void) | undefined;
+
+  // Cancellation settles the race itself instead of only forwarding the abort.
+  // Plenty of work cannot observe a signal (a SQLite write, a stalled tool), so
+  // waiting for `fn` to notice would leave Stop blocked for the full timeout.
+  const cancelled = new Promise<never>((_, reject) => {
+    rejectCancelled = reject;
+  });
+  // Reject first, abort second: aborting makes signal-aware work reject too,
+  // and the race should report *why* it ended (cancelled / timed out), not
+  // whatever error the work happened to throw on its way down.
+  const onOuterAbort = () => {
+    rejectCancelled?.(new CancelledError());
+    controller.abort();
+  };
 
   if (outerSignal) {
     if (outerSignal.aborted) throw new CancelledError();
@@ -41,13 +55,17 @@ export async function withTimeout<T>(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      controller.abort();
       reject(new TimeoutError(label, ms));
+      controller.abort();
     }, ms);
   });
 
   try {
-    return await Promise.race([fn(controller.signal), timeout]);
+    const work = fn(controller.signal);
+    // The losing branch of the race may reject later; it has already been
+    // reported once, so a second report as "unhandled" would be noise.
+    work.catch(() => {});
+    return await Promise.race([work, timeout, cancelled]);
   } finally {
     if (timer) clearTimeout(timer);
     outerSignal?.removeEventListener('abort', onOuterAbort);

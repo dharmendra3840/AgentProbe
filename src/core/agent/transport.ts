@@ -15,6 +15,7 @@
  */
 
 import { ChaosEngine } from '../chaos/engine';
+import { supportsAdaptiveThinking } from '../pricing';
 import { IdleWatchdog } from '../reliability/timeout';
 import { AgentError, CancelledError, classifyStatus, isCancellation } from '../taxonomy';
 import type { EffortLevel, Message, ModelId, ModelTurn } from '../types';
@@ -70,7 +71,78 @@ function parseRetryAfter(value: string | null): number | undefined {
   return undefined;
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * A wait the user can interrupt. Chaos latency is two full seconds; a plain
+ * `setTimeout` would make the Stop button feel broken for exactly that long.
+ */
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new CancelledError());
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new CancelledError());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * The wire body for one model call.
+ *
+ * Not every rung of the fallback ladder speaks the same dialect. Adaptive
+ * thinking and `output_config.effort` exist on Opus 5 and Sonnet 5; Haiku 4.5
+ * rejects both with a 400. Sending one fixed body would make the last fallback
+ * — the one that only ever runs during an outage — fail every time, for a
+ * reason that has nothing to do with the outage.
+ */
+export function buildRequestBody(request: ModelRequest): Record<string, unknown> {
+  const adaptive = supportsAdaptiveThinking(request.model);
+
+  return {
+    model: request.model,
+    max_tokens: request.maxTokens,
+    stream: true,
+    system: [
+      {
+        type: 'text',
+        text: request.system,
+        cache_control: { type: 'ephemeral' },
+      },
+    ],
+    tools: request.tools,
+    ...(adaptive
+      ? {
+          // Adaptive thinking with summaries: the default is `omitted`, which
+          // renders as a long silent pause in a streaming UI (FR-1.7).
+          thinking: { type: 'adaptive', display: 'summarized' },
+          output_config: { effort: request.effort },
+        }
+      : {}),
+    // A model running without thinking has no use for an earlier model's
+    // reasoning blocks, so they are left out rather than sent to be discarded.
+    messages: adaptive ? request.messages : withoutThinking(request.messages),
+  };
+}
+
+function withoutThinking(messages: Message[]): Message[] {
+  return messages.map((message) =>
+    typeof message.content === 'string'
+      ? message
+      : {
+          ...message,
+          content: message.content.filter(
+            (block) => block.type !== 'thinking' && block.type !== 'redacted_thinking',
+          ),
+        },
+  );
+}
 
 export class HttpModelTransport implements ModelTransport {
   constructor(
@@ -85,24 +157,7 @@ export class HttpModelTransport implements ModelTransport {
    * (FR-3.9).
    */
   private buildBody(request: ModelRequest): string {
-    return JSON.stringify({
-      model: request.model,
-      max_tokens: request.maxTokens,
-      stream: true,
-      system: [
-        {
-          type: 'text',
-          text: request.system,
-          cache_control: { type: 'ephemeral' },
-        },
-      ],
-      tools: request.tools,
-      // Adaptive thinking with summaries: the default is `omitted`, which
-      // renders as a long silent pause in a streaming UI (FR-1.7).
-      thinking: { type: 'adaptive', display: 'summarized' },
-      output_config: { effort: request.effort },
-      messages: request.messages,
-    });
+    return JSON.stringify(buildRequestBody(request));
   }
 
   async stream(request: ModelRequest, options: StreamOptions): Promise<ModelTurn> {
@@ -117,7 +172,7 @@ export class HttpModelTransport implements ModelTransport {
     const addedLatency = chaos.addedLatencyMs();
     if (addedLatency > 0) {
       options.onChaos?.('slow-3g');
-      await sleep(addedLatency);
+      await sleep(addedLatency, options.signal);
     }
 
     if (options.signal?.aborted) throw new CancelledError();
@@ -166,8 +221,10 @@ export class HttpModelTransport implements ModelTransport {
       // every chunk compounds: a "20%" injector across ~30 chunks truncates
       // 99.9% of streams, which silently turns a mild fault profile into a
       // total outage and makes the resilience score meaningless.
+      // The cut point comes from the engine's own generator, so a seeded run
+      // truncates at the same chunk every time.
       const truncateAfterChunks = chaos.shouldTruncateStream()
-        ? 1 + Math.floor(Math.random() * 4)
+        ? 1 + chaos.randomInt(4)
         : Number.POSITIVE_INFINITY;
       let chunkIndex = 0;
 
@@ -231,13 +288,21 @@ export const fetchStreamer: HttpStreamer = async (url, init) => {
         return;
       }
       const reader = body.getReader();
+      let finished = false;
       try {
         for (;;) {
           const { done, value } = await reader.read();
-          if (done) break;
+          if (done) {
+            finished = true;
+            break;
+          }
           yield decoder.decode(value, { stream: true });
         }
       } finally {
+        // Leaving early (cancel, idle timeout, truncation) must close the
+        // connection, not just stop reading it — an unread body keeps the
+        // socket open until the server gives up.
+        if (!finished) await reader.cancel().catch(() => {});
         reader.releaseLock();
       }
     },

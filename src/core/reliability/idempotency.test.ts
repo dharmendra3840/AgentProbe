@@ -60,6 +60,47 @@ describe('IdempotencyStore', () => {
     expect(retry.result).toEqual({ id: 'note_1' });
   });
 
+  it('writes once when two calls with the same key overlap', async () => {
+    const store = new IdempotencyStore();
+    let writes = 0;
+    const slowWrite = async () => {
+      writes += 1;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { id: `note_${writes}` };
+    };
+
+    // Tool calls from one model turn run concurrently. Both of these start
+    // before either finishes, so a store that only remembers *completed*
+    // writes lets both through — two notes from one idempotency key.
+    const [first, second] = await Promise.all([
+      store.once('saveNote:same', slowWrite),
+      store.once('saveNote:same', slowWrite),
+    ]);
+
+    expect(writes).toBe(1);
+    expect(first.replayed).toBe(false);
+    expect(second.replayed).toBe(true);
+    expect(second.result).toEqual(first.result);
+    expect(store.get('saveNote:same')?.replays).toBe(1);
+  });
+
+  it('lets a key be retried after an overlapping write failed', async () => {
+    const store = new IdempotencyStore();
+    const failing = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      throw new Error('disk full');
+    };
+
+    const outcomes = await Promise.allSettled([
+      store.once('k', failing),
+      store.once('k', failing),
+    ]);
+    expect(outcomes.every((outcome) => outcome.status === 'rejected')).toBe(true);
+
+    const retry = await store.once('k', async () => 'saved');
+    expect(retry).toEqual({ result: 'saved', replayed: false });
+  });
+
   it('expires entries past their TTL', async () => {
     let now = 0;
     const store = new IdempotencyStore({ ttlMs: 1_000, now: () => now });

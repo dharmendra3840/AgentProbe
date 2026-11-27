@@ -6,32 +6,47 @@
  * run — same spans, same timings, same payloads. Replay re-runs the same input
  * against the *current* agent config and diffs the two span trees, which is how
  * you tell "the model was having a bad day" from "we broke it".
+ *
+ * This is a stack screen: every trace opened gets its own instance, so nothing
+ * selected or replayed on one trace can leak onto the next.
  */
 
 import * as Clipboard from 'expo-clipboard';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Share, Text, View } from 'react-native';
+import { Share, Text, View } from 'react-native';
 
 import { ErrorBoundary } from '@/components/error-boundary';
 import { SpanDetailSheet } from '@/components/span-detail';
-import { SpanTimeline, formatDuration } from '@/components/span-timeline';
+import { SpanTimeline } from '@/components/span-timeline';
+import { toast } from '@/components/ui/feedback';
 import {
   Badge,
   Button,
   Card,
   Divider,
+  EmptyState,
+  IconButton,
   KeyValue,
   Note,
   Screen,
   SectionHeader,
   StatRow,
   StatTile,
-  Title,
 } from '@/components/ui/primitives';
-import { SPAN_LABELS, space, statusColor, type, useTheme } from '@/constants/design';
+import {
+  SPAN_LABELS,
+  STATUS_LABELS,
+  space,
+  statusColor,
+  type,
+  useTheme,
+} from '@/constants/design';
+import { findProfile } from '@/core/chaos/engine';
+import { formatDuration, formatUsdDelta, formatWhen, plural } from '@/core/format';
 import { formatUsd } from '@/core/pricing';
 import { ERROR_LABELS } from '@/core/taxonomy';
+import { serializeRun } from '@/core/trace-io';
 import type { Run, Span, SpanType } from '@/core/types';
 import { getRun } from '@/runtime/db';
 import { useRuns } from '@/state/runs';
@@ -39,37 +54,49 @@ import { useRuns } from '@/state/runs';
 function TraceScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const params = useLocalSearchParams<{ id: string; imported?: string }>();
+  const params = useLocalSearchParams<{ id: string; source?: string }>();
+  const id = Array.isArray(params.id) ? params.id[0] : params.id;
 
   const [run, setRun] = useState<Run | null>(null);
+  const [isImported, setIsImported] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedSpan, setSelectedSpan] = useState<Span | null>(null);
   const [replay, setReplay] = useState<Run | null>(null);
   const [replaying, setReplaying] = useState(false);
 
   const startRun = useRuns((state) => state.startRun);
+  const agentBusy = useRuns((state) => state.isRunning);
 
   useEffect(() => {
+    let cancelled = false;
     void (async () => {
       setLoading(true);
-      // An imported trace is passed inline and never written to the local
-      // store — someone else's run should not pollute your history.
-      if (params.imported) {
-        try {
-          setRun(JSON.parse(params.imported) as Run);
-        } catch {
-          setRun(null);
-        }
-      } else if (params.id) {
-        setRun(await getRun(params.id));
+      setLoadError(null);
+      try {
+        // An imported trace is held in memory for the session and never
+        // written to the local store — someone else's run should not pollute
+        // your history. It is looked up by id rather than passed through the
+        // route, which would mean pushing a whole trace through a URL.
+        const imported = id ? useRuns.getState().imported[id] : undefined;
+        const loaded = imported ?? (id ? await getRun(id) : null);
+        if (cancelled) return;
+        setRun(loaded);
+        setIsImported(Boolean(imported));
+      } catch (err) {
+        if (!cancelled) setLoadError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      setLoading(false);
     })();
-  }, [params.id, params.imported]);
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
 
   const exportTrace = useCallback(async () => {
     if (!run) return;
-    const json = JSON.stringify(run, null, 2);
+    const json = serializeRun(run);
     try {
       await Share.share({ message: json, title: `AgentProbe trace ${run.id}` });
     } catch {
@@ -77,8 +104,14 @@ function TraceScreen() {
       // always there, and an export that silently fails is worse than a
       // fallback the user is told about.
       await Clipboard.setStringAsync(json);
-      Alert.alert('Copied', 'Trace JSON copied to the clipboard.');
+      toast('Sharing is unavailable here — trace JSON copied instead', 'info');
     }
+  }, [run]);
+
+  const copyTrace = useCallback(async () => {
+    if (!run) return;
+    await Clipboard.setStringAsync(serializeRun(run));
+    toast('Trace JSON copied');
   }, [run]);
 
   const doReplay = useCallback(async () => {
@@ -86,7 +119,16 @@ function TraceScreen() {
     setReplaying(true);
     try {
       const result = await startRun(run.input);
-      setReplay(result);
+      if (result) {
+        setReplay(result);
+      } else {
+        // Null means the run did not happen: one was already in flight, or the
+        // device is offline and it was queued instead.
+        toast(
+          useRuns.getState().lastError ?? 'Another run is in progress. Try again when it finishes.',
+          'info',
+        );
+      }
     } finally {
       setReplaying(false);
     }
@@ -97,18 +139,15 @@ function TraceScreen() {
     const counts = new Map<SpanType, number>();
     for (const span of run.spans) counts.set(span.type, (counts.get(span.type) ?? 0) + 1);
     return [...counts.entries()]
-      .map(([type, count]) => ({ type, count }))
+      .map(([spanType, count]) => ({ type: spanType, count }))
       .sort((a, b) => b.count - a.count);
   }, [run]);
 
-  const errors = useMemo(
-    () => (run ? run.spans.filter((span) => span.error) : []),
-    [run],
-  );
+  const errors = useMemo(() => (run ? run.spans.filter((span) => span.error) : []), [run]);
 
   if (loading) {
     return (
-      <Screen>
+      <Screen inset="stack">
         <Text style={[type.caption, { color: theme.textFaint }]}>Loading trace…</Text>
       </Screen>
     );
@@ -116,103 +155,192 @@ function TraceScreen() {
 
   if (!run) {
     return (
-      <Screen>
-        <Title>Trace not found</Title>
-        <Note tone="warn">
-          This run is no longer in local storage. Traces are device-local and are removed when you
-          clear history.
-        </Note>
-        <Button label="Back to traces" onPress={() => router.back()} style={{ marginTop: space.lg }} />
+      <Screen inset="stack">
+        {loadError ? (
+          <Note tone="danger" title="Could not load this trace">
+            {loadError}
+          </Note>
+        ) : null}
+        <EmptyState
+          icon="help-circle-outline"
+          title="Trace not found"
+          body="This run is no longer in local storage. Traces are device-local and are removed when history is cleared or the retention limit is reached."
+          action={
+            <Button
+              label="Back to traces"
+              icon="arrow-back"
+              // Opened from a link there is no history to go back to.
+              onPress={() => (router.canGoBack() ? router.back() : router.replace('/traces'))}
+            />
+          }
+        />
       </Screen>
     );
   }
 
+  const chaosProfile = findProfile(run.chaosProfileId);
+  const toolCalls = run.spans.filter((span) => span.type === 'tool_call').length;
+
   return (
-    <Screen>
-      <Title sub={run.input}>{new Date(run.startedAt).toLocaleString()}</Title>
+    <Screen inset="stack">
+      <Stack.Screen
+        options={{
+          title: 'Trace',
+          headerRight: () => (
+            <IconButton
+              icon="share-outline"
+              label="Export trace JSON"
+              color={theme.accent}
+              onPress={() => void exportTrace()}
+            />
+          ),
+        }}
+      />
 
-      <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
-        <Badge label={run.status} color={statusColor(run.status, theme)} />
-        {run.chaosProfileId ? <Badge label={`chaos: ${run.chaosProfileId}`} color={theme.danger} /> : null}
-        {params.imported ? <Badge label="imported" color={theme.info} /> : null}
-      </View>
-
-      <StatRow>
-        <StatTile label="Duration" value={formatDuration(run.durationMs)} />
-        <StatTile label="Cost" value={formatUsd(run.totalCostUsd)} />
-        <StatTile label="Turns" value={String(run.iterations)} />
-        <StatTile label="Spans" value={String(run.spans.length)} />
-      </StatRow>
-
-      <SectionHeader>Timeline</SectionHeader>
-      <Card style={{ paddingHorizontal: space.sm }}>
-        <SpanTimeline
-          run={run}
-          selectedSpanId={selectedSpan?.id}
-          onSelect={setSelectedSpan}
-          maxHeight={420}
-        />
-        <Text style={[type.caption, { color: theme.textFaint, marginTop: space.sm }]}>
-          Tap a bar for the raw request and response. A red dot marks a chaos injection.
+      <Card style={{ gap: space.sm }}>
+        <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
+          <Badge label={STATUS_LABELS[run.status]} color={statusColor(run.status, theme)} />
+          {run.chaosProfileId ? (
+            <Badge
+              label={`Chaos: ${chaosProfile?.name ?? run.chaosProfileId}`}
+              color={theme.danger}
+              icon="flash"
+            />
+          ) : null}
+          {isImported ? <Badge label="Imported" color={theme.info} icon="clipboard-outline" /> : null}
+        </View>
+        <Text selectable style={[type.body, { color: theme.text }]}>
+          {run.input}
+        </Text>
+        <Text style={[type.caption, { color: theme.textFaint }]}>
+          {formatWhen(run.startedAt)} · {new Date(run.startedAt).toLocaleString()}
         </Text>
       </Card>
+
+      <StatRow style={{ marginTop: space.sm }}>
+        <StatTile label="Duration" value={formatDuration(run.durationMs)} />
+        <StatTile label="Cost" value={formatUsd(run.totalCostUsd)} />
+      </StatRow>
+      <StatRow style={{ marginTop: space.sm }}>
+        <StatTile label="Turns" value={String(run.iterations)} />
+        <StatTile label="Tool calls" value={String(toolCalls)} />
+      </StatRow>
 
       {run.output ? (
         <>
           <SectionHeader>Answer</SectionHeader>
           <Card>
-            <Text style={[type.body, { color: theme.text, lineHeight: 22 }]}>{run.output}</Text>
+            <Text selectable style={[type.body, { color: theme.text }]}>
+              {run.output}
+            </Text>
           </Card>
         </>
       ) : null}
 
-      <SectionHeader>Composition</SectionHeader>
-      <Card>
-        {spanCounts.map((entry) => (
-          <KeyValue key={entry.type} label={SPAN_LABELS[entry.type]} value={String(entry.count)} />
-        ))}
-        <Divider />
-        <KeyValue label="Stop reason" value={run.stopReason ?? '—'} mono />
-        <KeyValue label="Agent version" value={`v${run.agentVersion}`} />
+      {run.stopReason === 'max_tokens' ? (
+        <Note tone="warn" title="The answer was cut off">
+          The model reached its output limit before it finished, so this answer is incomplete.
+        </Note>
+      ) : null}
+      {run.stopReason === 'refusal' ? (
+        <Note tone="warn" title="The model declined this request">
+          Category: {run.refusalCategory ?? 'unspecified'}. Refusals are never retried.
+        </Note>
+      ) : null}
+
+      <SectionHeader caption={plural(run.spans.length, 'span')}>Timeline</SectionHeader>
+      <Card style={{ paddingHorizontal: space.sm, paddingVertical: space.md }}>
+        <SpanTimeline run={run} selectedSpanId={selectedSpan?.id} onSelect={setSelectedSpan} />
       </Card>
+      <Text style={[type.caption, { color: theme.textFaint, marginTop: space.sm }]}>
+        Tap a row for the raw request and response.
+      </Text>
 
       {errors.length > 0 ? (
         <>
-          <SectionHeader>Failures</SectionHeader>
+          <SectionHeader caption={plural(errors.length, 'error')}>Failures</SectionHeader>
           {errors.map((span) => (
-            <Card key={span.id} style={{ marginBottom: space.sm, padding: space.md }}>
+            <Card
+              key={span.id}
+              onPress={() => setSelectedSpan(span)}
+              accessibilityLabel={`${span.name}: ${span.error?.message ?? ''}`}
+              accessibilityHint="Opens the span details"
+              style={{ marginBottom: space.sm, padding: space.md }}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: space.sm }}>
                 <Text style={[type.label, { color: theme.text, flex: 1 }]} numberOfLines={1}>
                   {span.name}
                 </Text>
-                <Badge
-                  label={ERROR_LABELS[span.error!.taxonomy]}
-                  color={span.error!.retryable ? theme.warning : theme.danger}
-                />
+                {span.error ? (
+                  <Badge
+                    label={ERROR_LABELS[span.error.taxonomy]}
+                    color={span.error.retryable ? theme.warning : theme.danger}
+                  />
+                ) : null}
               </View>
               <Text style={[type.caption, { color: theme.textMuted, marginTop: space.xs }]}>
-                {span.error!.message}
+                {span.error?.message}
               </Text>
             </Card>
           ))}
         </>
       ) : null}
 
+      <SectionHeader>Details</SectionHeader>
+      <Card style={{ paddingVertical: space.sm }}>
+        {spanCounts.map((entry) => (
+          <KeyValue
+            key={entry.type}
+            label={SPAN_LABELS[entry.type]}
+            value={String(entry.count)}
+          />
+        ))}
+        <Divider spacing={space.sm} />
+        <KeyValue label="Stop reason" value={run.stopReason ?? 'none'} mono />
+        <KeyValue label="Agent version" value={`v${run.agentVersion}`} />
+        <KeyValue label="Run id" value={run.id} mono />
+      </Card>
+
       <SectionHeader>Actions</SectionHeader>
       <View style={{ gap: space.sm }}>
-        <Button label="Export trace JSON" variant="secondary" onPress={exportTrace} />
         <Button
-          label="Replay against current config"
-          onPress={doReplay}
+          label="Replay against current settings"
+          icon="refresh"
+          onPress={() => void doReplay()}
           loading={replaying}
-          disabled={Boolean(params.imported)}
+          disabled={isImported || (agentBusy && !replaying)}
         />
+        <View style={{ flexDirection: 'row', gap: space.sm }}>
+          <Button
+            label="Export trace JSON"
+            icon="share-outline"
+            variant="secondary"
+            onPress={() => void exportTrace()}
+            style={{ flex: 1 }}
+          />
+          <Button
+            label="Copy"
+            icon="copy-outline"
+            variant="secondary"
+            onPress={() => void copyTrace()}
+          />
+        </View>
       </View>
-      {params.imported ? (
-        <Note>Imported traces cannot be replayed — the tool state that produced them is gone.</Note>
+      {isImported ? (
+        <Note>
+          An imported trace cannot be replayed — the notes and tool state that produced it are on
+          another device.
+        </Note>
+      ) : agentBusy && !replaying ? (
+        <Note>Replay is available once the run in progress has finished.</Note>
       ) : null}
 
-      {replay ? <ReplayDiff original={run} replay={replay} /> : null}
+      {replay ? (
+        <ReplayDiff
+          original={run}
+          replay={replay}
+          onOpen={() => router.push(`/trace/${replay.id}`)}
+        />
+      ) : null}
 
       <SpanDetailSheet
         span={selectedSpan}
@@ -228,7 +356,15 @@ function TraceScreen() {
  * their text: identical prose with a different tool sequence is the interesting
  * regression, and identical tools with different wording usually is not.
  */
-function ReplayDiff({ original, replay }: { original: Run; replay: Run }) {
+function ReplayDiff({
+  original,
+  replay,
+  onOpen,
+}: {
+  original: Run;
+  replay: Run;
+  onOpen: () => void;
+}) {
   const theme = useTheme();
 
   const toolsOf = (run: Run) =>
@@ -240,20 +376,31 @@ function ReplayDiff({ original, replay }: { original: Run; replay: Run }) {
   const before = toolsOf(original);
   const after = toolsOf(replay);
   const sameTools = before.join('>') === after.join('>');
+  const sameStatus = original.status === replay.status;
   const costDelta = replay.totalCostUsd - original.totalCostUsd;
+  const describe = (names: string[]) => (names.length ? names.join(', ') : 'no tools');
 
   return (
     <>
-      <SectionHeader>Replay diff</SectionHeader>
-      <Card>
+      <SectionHeader
+        action={
+          <Button label="Open replay" variant="ghost" size="sm" icon="open-outline" onPress={onOpen} />
+        }>
+        Replay diff
+      </SectionHeader>
+      <Card style={{ paddingVertical: space.sm }}>
         <KeyValue
           label="Status"
-          value={`${original.status} → ${replay.status}`}
-          color={original.status === replay.status ? theme.text : theme.warning}
+          value={
+            sameStatus
+              ? `${STATUS_LABELS[replay.status]} (unchanged)`
+              : `${STATUS_LABELS[original.status]} → ${STATUS_LABELS[replay.status]}`
+          }
+          color={sameStatus ? theme.text : theme.warning}
         />
         <KeyValue
           label="Tool sequence"
-          value={sameTools ? 'unchanged' : `${before.join(' → ') || 'none'}  ⇢  ${after.join(' → ') || 'none'}`}
+          value={sameTools ? 'unchanged' : 'changed'}
           color={sameTools ? theme.success : theme.danger}
         />
         <KeyValue label="Turns" value={`${original.iterations} → ${replay.iterations}`} />
@@ -263,16 +410,19 @@ function ReplayDiff({ original, replay }: { original: Run; replay: Run }) {
         />
         <KeyValue
           label="Cost"
-          value={`${formatUsd(original.totalCostUsd)} → ${formatUsd(replay.totalCostUsd)} (${
-            costDelta >= 0 ? '+' : ''
-          }${formatUsd(Math.abs(costDelta))})`}
-          color={costDelta > 0 ? theme.warning : theme.success}
+          value={`${formatUsd(replay.totalCostUsd)} (${formatUsdDelta(costDelta)})`}
+          color={costDelta > 0.00005 ? theme.warning : theme.text}
         />
         {!sameTools ? (
-          <Note tone="warn">
-            The agent took a different route for the same input. That is the non-determinism the
-            eval suite measures across repetitions.
-          </Note>
+          <>
+            <Divider spacing={space.sm} />
+            <KeyValue label="Before" value={describe(before)} mono />
+            <KeyValue label="After" value={describe(after)} mono />
+            <Note tone="warn">
+              The agent took a different route for the same input. That is the non-determinism the
+              eval suite measures across repetitions.
+            </Note>
+          </>
         ) : null}
       </Card>
     </>

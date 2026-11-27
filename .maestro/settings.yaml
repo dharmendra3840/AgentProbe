@@ -1,0 +1,17 @@
+appId: com.emergent.agentprobe
+---
+# The live-model path is only reachable through Settings. This flow guards the
+# route to it: the screen has to open, offer both model sources, and close
+# again with the platform's own back action.
+- launchApp:
+    clearState: true
+- tapOn:
+    id: "open-settings"
+- assertVisible: "Settings"
+- assertVisible: "Scripted · offline"
+- tapOn: "Live · via proxy"
+- assertVisible:
+    id: "settings-base-url"
+- tapOn: "Scripted · offline"
+- back
+- assertVisible: "Agent"

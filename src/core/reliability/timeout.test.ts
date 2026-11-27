@@ -42,6 +42,31 @@ describe('withTimeout', () => {
     );
     expect(fn).not.toHaveBeenCalled();
   });
+
+  it('settles on cancellation even when the work ignores its signal', async () => {
+    const controller = new AbortController();
+    const startedAt = Date.now();
+
+    // Work that cannot observe an abort — the case that used to leave Stop
+    // waiting out the whole timeout.
+    const pending = withTimeout(() => wait(5_000), 5_000, 'tool', controller.signal);
+    setTimeout(() => controller.abort(), 15);
+
+    await expect(pending).rejects.toBeInstanceOf(CancelledError);
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+  });
+
+  it('reports the timeout itself, not the error the aborted work threw', async () => {
+    const pending = withTimeout(
+      (signal) =>
+        new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('socket closed')));
+        }),
+      20,
+      'tool:getWeather',
+    );
+    await expect(pending).rejects.toThrow(/tool:getWeather timed out after 20ms/);
+  });
 });
 
 describe('IdleWatchdog', () => {

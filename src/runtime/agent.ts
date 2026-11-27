@@ -14,6 +14,11 @@ import type { ToolContext } from '@/core/agent/tools';
 import { IdempotencyStore } from '@/core/reliability/idempotency';
 import type { AgentConfig, EffortLevel, ModelId } from '@/core/types';
 
+import {
+  FixtureWeatherProvider,
+  InMemoryNoteStore,
+  SEED_NOTES,
+} from '../../server/mock/fixtures';
 import { SqliteNoteStore } from './notes';
 import { createInAppMockStreamer } from './mock-transport';
 import { expoStreamer } from './streamer';
@@ -44,6 +49,27 @@ export function createToolContext(): ToolContext {
   return {
     notes: noteStore,
     weather: weatherProvider,
+    idempotency: new IdempotencyStore(),
+  };
+}
+
+/**
+ * Tool context for eval runs: fixture weather and a throwaway in-memory note
+ * store, rebuilt for every repetition — the same backends `eval:ci` uses.
+ *
+ * Running the suite against the app's real tools breaks it three ways at once.
+ * Each repetition writes its test notes ("Groceries", "Tip") into the user's
+ * actual note store, a dozen per run, forever. Repetitions see each other's
+ * writes, which is the state bleed the harness is documented to prevent. And
+ * the weather cases hit a live API, so the verdict depends on signal strength
+ * and on Mumbai's forecast — a flake detector measuring the network instead of
+ * the agent. With fixtures the suite is hermetic, works in airplane mode, and
+ * scores the phone and CI against identical inputs (FR-4.8).
+ */
+export function createEvalToolContext(): ToolContext {
+  return {
+    notes: new InMemoryNoteStore(SEED_NOTES),
+    weather: new FixtureWeatherProvider(),
     idempotency: new IdempotencyStore(),
   };
 }

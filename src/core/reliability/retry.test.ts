@@ -100,6 +100,21 @@ describe('withRetry', () => {
     expect(fn).not.toHaveBeenCalled();
   });
 
+  it('abandons a backoff the moment the run is cancelled', async () => {
+    const controller = new AbortController();
+    const fn = vi.fn().mockRejectedValue(new AgentError('network', 'down'));
+    // A backoff that would otherwise hold the Stop button hostage for 8s.
+    const slowSleep = () => new Promise<void>((resolve) => setTimeout(resolve, 8_000));
+
+    const startedAt = Date.now();
+    const pending = withRetry(fn, { ...policy, sleep: slowSleep, signal: controller.signal });
+    setTimeout(() => controller.abort(), 15);
+
+    await expect(pending).rejects.toBeInstanceOf(CancelledError);
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
   it('classifies bare thrown values instead of letting them escape untyped', async () => {
     const fn = vi.fn().mockRejectedValue(new Error('Network request failed'));
     await expect(withRetry(fn, { ...policy, maxAttempts: 1, sleep })).rejects.toMatchObject({

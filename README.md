@@ -7,9 +7,9 @@ A React Native app that runs a real tool-calling AI agent on your phone — and 
 It is a chat app and a test harness for chat apps at the same time.
 
 <p>
-  <img alt="tests" src="https://img.shields.io/badge/tests-214%20passing-2ea44f">
+  <img alt="tests" src="https://img.shields.io/badge/tests-267%20passing-2ea44f">
   <img alt="coverage" src="https://img.shields.io/badge/core%20coverage-91%25-2ea44f">
-  <img alt="resilience" src="https://img.shields.io/badge/resilience%20under%20chaos-80--100%25-blue">
+  <img alt="resilience" src="https://img.shields.io/badge/resilience%20under%20chaos-77--100%25-blue">
   <img alt="platforms" src="https://img.shields.io/badge/platform-Android%20%7C%20iOS-lightgrey">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-blue">
 </p>
@@ -29,11 +29,11 @@ npm start          # then press 'a' for Android, 'i' for iOS
 
 Then, in the app:
 
-1. **Agent tab** → tap the suggestion *"What's the weather in Delhi, save it as a note…"* → **Run**. Watch the timeline build live as it happens.
-2. Tap any bar in the timeline to see the raw request and response, token counts, and cost.
-3. **Chaos tab** → pick **Brownout** (40% HTTP 500s, 20% stream truncation) → run the same prompt again. The trace now shows a retry, a breaker trip, and a fallback to a cheaper model — with the same correct answer.
+1. **Agent tab** → tap the example **Weather + note** (*"What's the weather in Delhi, save it as a note…"*) → **Run**. The answer streams in and the timeline builds live as it happens.
+2. Tap any row in the timeline to see what the model said, the raw request and response, token counts, and cost.
+3. **Chaos tab** → pick **Brownout** (40% HTTP 500s, 20% stream truncation) → run the same prompt again. The trace now marks each injected fault with a red dot, shows the retries that absorbed it, and — on a bad roll — a fallback to a cheaper model. The answer is still correct.
 4. **Evals tab** → **Run golden suite**. 20 cases × 3 repetitions, with any flaky case called out in amber.
-5. **Dashboard tab** → pass-rate trend, latency percentiles, and a ranked chart of failure classes.
+5. **Dashboard tab** → pass-rate and resilience trends, latency percentiles, a ranked chart of error classes, and the crash log.
 
 > Prefer not to build it? Grab the APK from [**Releases**](https://github.com/dharmendra3840/AgentProbe/releases) and install it directly on any Android device.
 
@@ -80,20 +80,23 @@ Every case reports `PASS`, `FAIL`, or **`FLAKY`**. And a case that was green and
 
 ## Measured results
 
-Every number below came from running the code, not from an estimate.
+Every number below came from running the code, not from an estimate. Resilience is reported as a mean and a range over 80 suite runs, because the fault injectors are random: one run of `brownout` can print anything from 93% to 100%, and quoting a single run would be quoting the dice.
 
 | Metric | Result |
 |---|---|
 | Golden suite pass rate, no chaos | **100%** (20/20) |
-| Resilience — `flaky-network` (30% 500s, 40% slow-3G) | **100%** |
-| Resilience — `brownout` (40% 500s, 20% 429s, 20% truncation) | **100%** |
-| Resilience — `everything` (30% of all 7 injectors) | **80%** |
-| Unit tests | **214 passing** |
-| Coverage — `src/core/reliability/**` | 91.9% stmts · 88.9% branches |
-| Coverage — `src/core/evals/**` | 95.8% stmts · 82.3% branches |
-| Android production bundle | 1,544 modules |
+| Resilience — `flaky-network` (30% 500s, 40% slow-3G) | **100%** (every run) |
+| Resilience — `brownout` (40% 500s, 20% 429s, 20% truncation) | **98%** mean · 93–100% |
+| Resilience — `hostile-tools` (bad args, null results, stalls) | **80%** mean · 73–87% |
+| Resilience — `everything` (30% of all 7 injectors) | **77%** mean · 65–85% |
+| Unit tests | **267 passing** |
+| Coverage — `src/core/reliability/**` | 91.2% stmts · 90.0% branches |
+| Coverage — `src/core/evals/**` | 95.8% stmts · 83.4% branches |
+| Android production bundle | 1,553 modules |
 
-**The 80% is the honest number and the most informative one.** The `everything` profile corrupts tool *semantics* — malformed arguments, null payloads, stalled calls — and no retry policy recovers from a tool that returns the wrong answer. Network faults are fully recoverable; corrupted tool contracts are not. Making that number 100% would have meant weakening the injectors until it looked good.
+The 80-run figures use a shortened tool timeout and leave out the latency-only `slow-3g` injector, so that 80 suites take a minute instead of four hours. Spot checks with the real 10-second timeout fall inside the same ranges.
+
+**The 77% is the honest number and the most informative one.** The `everything` profile corrupts tool *semantics* — malformed arguments, null payloads, stalled calls — and no retry policy recovers from a tool that returns the wrong answer. Network faults are almost fully recoverable; corrupted tool contracts are not — which is why `hostile-tools` alone lands at the same 80% while the two network-only profiles sit at 98–100%. Making that number 100% would have meant weakening the injectors until it looked good.
 
 ---
 
@@ -132,7 +135,11 @@ export ANTHROPIC_API_KEY=sk-ant-...   # your key, on your machine only
 npm run proxy                          # http://localhost:8787
 ```
 
-Then turn off *Mock model* in the app and point `baseUrl` at the proxy. On a physical device use your machine's LAN address, not `localhost`.
+Then open **Settings** (the gear on the Agent tab), switch the model to **Live · via proxy**, enter the proxy address and tap **Test** — it checks that the proxy is reachable and holds a key before you spend a run finding out. On a physical device use your machine's LAN address, not `localhost`.
+
+There is no field for the key in the app, on purpose. The address is plain `http://` because it is a proxy on your own machine; the build allows cleartext for that reason (see [`plugins/with-cleartext-traffic.js`](plugins/with-cleartext-traffic.js)). Anything deployed beyond your own network should be HTTPS.
+
+Not every model takes the same request: Haiku 4.5 has no adaptive thinking and no effort setting, so the transport leaves both out for it. That matters most on the fallback ladder, where Haiku is the last rung.
 
 The proxy also enforces a **model allowlist** and an **output-token cap** — guardrails a client cannot be trusted with, because a modified client should not be able to bill the account for a 128K completion on a model nobody approved.
 
@@ -194,11 +201,11 @@ Four chat toys would prove nothing. Network / read / write / pure covers every f
 | [`src/core/evals/`](src/core/evals/) | Suite runner, 14 assertion types, baseline diff, golden suite |
 | [`src/core/chaos/`](src/core/chaos/) | 8 fault injectors, 6 profiles |
 | [`src/runtime/`](src/runtime/) | The four platform adapters (SQLite, weather, streamer, composition root) |
-| [`src/app/`](src/app/) | Five screens plus the trace detail route (Expo Router) |
+| [`src/app/`](src/app/) | Five tabs, plus the trace detail and Settings screens pushed on a stack (Expo Router) |
 | [`server/proxy.ts`](server/proxy.ts) | The key-holding proxy |
 | [`server/mock/`](server/mock/) | The scripted model that makes CI free and deterministic |
 | [`scripts/eval-ci.ts`](scripts/eval-ci.ts) | The regression gate |
-| [`.maestro/`](.maestro/) | Three E2E flows |
+| [`.maestro/`](.maestro/) | Four E2E flows |
 | **[`RELIABILITY.md`](RELIABILITY.md)** | **Design rationale for every mechanism: failure → mechanism → evidence** |
 | [`PRD.md`](PRD.md) | The spec this was built against, unchanged |
 
@@ -211,12 +218,13 @@ Four chat toys would prove nothing. Network / read / write / pure covers every f
 | `npm start` | Expo dev server |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | ESLint |
-| `npm test` | 214 unit tests (Vitest) |
+| `npm test` | 267 unit tests (Vitest) |
 | `npm run test:coverage` | Coverage with enforced thresholds |
 | `npm run eval:ci` | Regression gate |
 | `npm run eval:baseline` | Record a baseline |
 | `npm run proxy` | Key-holding proxy for live models |
 | `npm run mock:server` | Standalone mock model server |
+| `npm run web` | Run in a browser (SQLite via WebAssembly) — handy for a quick look without a device |
 
 ---
 
@@ -224,11 +232,14 @@ Four chat toys would prove nothing. Network / read / write / pure covers every f
 
 Stated plainly rather than left to be discovered. Full detail in [RELIABILITY.md](RELIABILITY.md).
 
-- **The `everything` chaos profile scores 80%, not 100%** — it corrupts tool semantics, which no retry policy can recover from.
+- **The `everything` chaos profile averages 77%, not 100%** — it corrupts tool semantics, which no retry policy can recover from.
 - **The mock model cannot measure model quality.** It tests everything *around* the model — the SSE parser, turn-taking, retry sequencing, schema validation, idempotency, budgets. Live-model evaluation belongs in a nightly job, which isn't built.
 - **`llmJudge` fails closed** — implemented and tested, but no judge is wired by default, so a suite using it reports "no judge configured" rather than silently passing.
 - **Chaos probabilities are six presets**, not per-injector sliders.
-- **No remote crash sink.** Crashes are captured to an in-app log with the active run ID and rendered by the error boundary; Sentry is not connected.
+- **No remote crash sink.** Crashes are written to a local log with the active run ID, kept across restarts, and listed on the Dashboard; Sentry is not connected.
+- **On-device evals use fixture tools.** The golden suite runs against the same in-memory notes and fixture weather as CI, rebuilt for every repetition — so it works offline, never writes test notes into your real ones, and measures the agent rather than the weather. Ad-hoc runs on the Agent tab use the real tools.
+- **History is bounded.** The newest 500 runs and 50 suite results are kept on the device; older ones are dropped.
+- **The Maestro flows are not run locally by `npm test`** — they need an emulator, and run in the CI `e2e` job.
 
 ## Tech
 

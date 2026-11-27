@@ -5,7 +5,15 @@ appId: com.emergent.agentprobe
 - tapOn: "Evals"
 - assertVisible: "Run golden suite"
 - tapOn: "Run golden suite"
+# The button reads "Running…" while the suite is in flight and returns to its
+# idle label when it finishes. It never scrolls off screen, so it is a stable
+# completion signal regardless of how tall the result is.
 - extendedWaitUntil:
-    visible: "Result"
+    visible: "Run golden suite"
     timeout: 240000
-- assertVisible: "Pass rate"
+- scrollUntilVisible:
+    element: "Result"
+    direction: DOWN
+- scrollUntilVisible:
+    element: "Pass rate.*"
+    direction: DOWN

@@ -55,6 +55,15 @@ export function formatValidationError(error: z.ZodError): string {
   return `Invalid arguments — fix these and call the tool again: ${issues.join('; ')}`;
 }
 
+/** Chaos: a tool that never answers. Settles only by rejecting on abort. */
+function stallUntilAborted(signal: AbortSignal): Promise<never> {
+  return new Promise<never>((_, reject) => {
+    const fail = () => reject(new AgentError('timeout', 'Tool stalled by chaos injector'));
+    if (signal.aborted) fail();
+    else signal.addEventListener('abort', fail, { once: true });
+  });
+}
+
 /** Chaos: drop a required field and swap a type, mimicking real model drift. */
 function corruptArgs(input: unknown): unknown {
   if (input === null || typeof input !== 'object' || Array.isArray(input)) {
@@ -129,8 +138,11 @@ export async function executeToolCall(
         async (signal) => {
           if (chaos.shouldStallTool()) {
             span.markChaos('tool-timeout');
-            // Outlives the tool timeout on purpose; the watchdog wins.
-            await new Promise((resolve) => setTimeout(resolve, params.timeoutMs + 5_000));
+            // Hangs until the watchdog (or the user) aborts it, then throws.
+            // It must never fall through to `tool.execute`: a stall that woke
+            // up and ran the tool would perform the write seconds after the
+            // model was told that write had timed out.
+            await stallUntilAborted(signal);
           }
           return tool.execute(parsed.data, { ...ctx, signal });
         },

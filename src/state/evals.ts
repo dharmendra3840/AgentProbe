@@ -1,5 +1,5 @@
 /**
- * Eval suite orchestration for the UI (PRD FR-4.4 - FR-4.7).
+ * Eval suite orchestration for the UI (PRD FR-4.4 - FR-4.8).
  *
  * Progress is reported per repetition rather than per case, because a 20-case
  * suite at 3 reps is 60 model calls and a progress bar that only moves 20 times
@@ -13,7 +13,7 @@ import { toMarkdown } from '@/core/evals/report';
 import { runSuite, type SuiteProgress } from '@/core/evals/runner';
 import { GOLDEN_SUITE } from '@/core/evals/suites/golden';
 import type { SuiteResult } from '@/core/types';
-import { createAgentConfig, createToolContext, createTransport } from '@/runtime/agent';
+import { createAgentConfig, createEvalToolContext, createTransport } from '@/runtime/agent';
 import {
   getBaseline,
   listSuiteResults,
@@ -24,50 +24,71 @@ import {
 
 import { useSettings } from './settings';
 
+/**
+ * How a suite run ended, so the screen can acknowledge it. `stopped` means the
+ * user stopped it before a single case finished: nothing changes on screen, so
+ * without an explicit signal Stop looks like it did nothing.
+ */
+export type SuiteOutcome = 'completed' | 'partial' | 'stopped' | 'failed' | 'busy';
+
 export interface EvalsState {
   isRunning: boolean;
   progress: SuiteProgress | null;
   result: SuiteResult | null;
+  /**
+   * True when `result` comes from a suite the user stopped part-way. A partial
+   * result is shown, but it is never stored and cannot become a baseline — a
+   * baseline covering 7 of 20 cases would mark the other 13 as NEW forever.
+   */
+  resultIsPartial: boolean;
   baseline: SuiteResult | null;
   history: SuiteResult[];
   lastError: string | null;
 
-  runGolden: () => Promise<void>;
+  runGolden: () => Promise<SuiteOutcome>;
   cancel: () => void;
   loadBaseline: () => Promise<void>;
   loadHistory: () => Promise<void>;
-  promoteToBaseline: () => Promise<void>;
+  promoteToBaseline: () => Promise<boolean>;
   dropBaseline: () => Promise<void>;
   markdown: () => string;
 }
 
 let abortController: AbortController | null = null;
+/** Closes the gap before `isRunning` is set, where a double tap gets through. */
+let starting = false;
 
 export const useEvals = create<EvalsState>((set, get) => ({
   isRunning: false,
   progress: null,
   result: null,
+  resultIsPartial: false,
   baseline: null,
   history: [],
   lastError: null,
 
   runGolden: async () => {
-    if (get().isRunning) return;
+    if (starting || get().isRunning) return 'busy';
+    starting = true;
 
-    const settings = useSettings.getState();
-    const suite = { ...GOLDEN_SUITE, repetitions: settings.repetitions };
-    const baseline = await getBaseline(suite.id);
-
-    abortController = new AbortController();
-    set({ isRunning: true, progress: null, lastError: null, baseline });
+    const controller = new AbortController();
+    abortController = controller;
+    set({ isRunning: true, progress: null, lastError: null });
 
     try {
+      const settings = useSettings.getState();
+      const suite = { ...GOLDEN_SUITE, repetitions: settings.repetitions };
+      const baseline = await getBaseline(suite.id);
+      set({ baseline });
+
       const runCase = createCaseRunner({
         config: createAgentConfig(settings),
         transport: createTransport(settings),
-        createToolContext,
+        // Fixture tools, rebuilt per repetition. See createEvalToolContext for
+        // why the suite must not run against the app's real notes and weather.
+        createToolContext: createEvalToolContext,
         defaultChaosProfileId: settings.chaosProfileId,
-        signal: abortController.signal,
+        signal: controller.signal,
       });
 
       const result = await runSuite({
@@ -75,21 +96,35 @@ export const useEvals = create<EvalsState>((set, get) => ({
         runCase,
         baseline,
         chaosProfileId: settings.chaosProfileId,
-        signal: abortController.signal,
+        signal: controller.signal,
         onProgress: (progress) => set({ progress }),
       });
 
+      const stoppedEarly = controller.signal.aborted;
+
+      if (stoppedEarly && result.cases.length === 0) {
+        // Stopped before a single case finished: there is nothing to show.
+        set({ isRunning: false, progress: null });
+        return 'stopped';
+      }
+
+      set({ result, resultIsPartial: stoppedEarly, isRunning: false, progress: null });
+
+      if (stoppedEarly) return 'partial';
+
       await saveSuiteResult(result);
-      set({ result, isRunning: false, progress: null });
       await get().loadHistory();
+      return 'completed';
     } catch (err) {
       set({
         isRunning: false,
         progress: null,
         lastError: err instanceof Error ? err.message : String(err),
       });
+      return 'failed';
     } finally {
-      abortController = null;
+      if (abortController === controller) abortController = null;
+      starting = false;
     }
   },
 
@@ -100,10 +135,16 @@ export const useEvals = create<EvalsState>((set, get) => ({
   loadHistory: async () => set({ history: await listSuiteResults(30) }),
 
   promoteToBaseline: async () => {
-    const result = get().result;
-    if (!result) return;
-    await saveBaseline(result);
-    await get().loadBaseline();
+    const { result, resultIsPartial } = get();
+    if (!result || resultIsPartial) return false;
+    try {
+      await saveBaseline(result);
+      await get().loadBaseline();
+      return true;
+    } catch (err) {
+      set({ lastError: err instanceof Error ? err.message : String(err) });
+      return false;
+    }
   },
 
   dropBaseline: async () => {

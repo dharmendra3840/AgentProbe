@@ -47,13 +47,21 @@ export const expoStreamer: HttpStreamer = async (url, init) => {
           return;
         }
         const reader = body.getReader();
+        let finished = false;
         try {
           for (;;) {
             const { done, value } = await reader.read();
-            if (done) break;
+            if (done) {
+              finished = true;
+              break;
+            }
             yield decoder.decode(value, { stream: true });
           }
         } finally {
+          // Stopping early (Stop, idle timeout, a truncated stream) has to
+          // close the connection. Releasing the lock alone leaves the request
+          // open on a radio the user is paying for.
+          if (!finished) await reader.cancel().catch(() => {});
           reader.releaseLock();
         }
       },

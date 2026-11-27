@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { FixtureWeatherProvider, InMemoryNoteStore } from '../../../server/mock/fixtures';
 import { ChaosEngine } from '../chaos/engine';
@@ -109,6 +109,61 @@ describe('executeToolCall', () => {
 
     expect(result.is_error).toBe(true);
     expect(result.content).toMatch(/timeout/);
+  });
+
+  it('never runs a stalled write after reporting it as timed out', async () => {
+    const profile: ChaosProfile = {
+      id: 'stall',
+      name: 'stall',
+      injectors: [{ id: 'tool-timeout', enabled: true, probability: 1 }],
+    };
+    const { params, ctx } = harness(profile);
+
+    vi.useFakeTimers();
+    try {
+      const pending = executeToolCall({
+        ...params,
+        timeoutMs: 20,
+        block: call('saveNote', { title: 'Ghost', body: 'x', idempotencyKey: 'ghost-key-1' }),
+      });
+      await vi.advanceTimersByTimeAsync(25);
+      expect((await pending).is_error).toBe(true);
+
+      // The model has been told this write failed. If the stalled call later
+      // woke up and saved anyway, the user would get a note nobody reported
+      // creating — so run the clock well past any plausible stall.
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect((ctx.notes as InMemoryNoteStore).size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends a cancelled tool call at once, even if the tool ignores the signal', async () => {
+    const { params, tracer } = harness();
+    const controller = new AbortController();
+    const deaf = {
+      ...BUILT_IN_TOOLS[3],
+      name: 'calculate',
+      // Stands in for work that cannot observe an AbortSignal (a SQLite write).
+      execute: () => new Promise<never>(() => {}),
+    };
+
+    const startedAt = Date.now();
+    const pending = executeToolCall({
+      ...params,
+      tools: new Map([['calculate', deaf]]),
+      timeoutMs: 5_000,
+      signal: controller.signal,
+      block: call('calculate', { expression: '1+1' }),
+    });
+    setTimeout(() => controller.abort(), 15);
+
+    await expect(pending).rejects.toMatchObject({ name: 'CancelledError' });
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+    expect(tracer.snapshot().spans.find((span) => span.type === 'tool_call')?.status).toBe(
+      'aborted',
+    );
   });
 
   it('fails fast once the breaker for that tool is open', async () => {

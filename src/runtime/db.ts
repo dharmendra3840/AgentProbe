@@ -4,21 +4,29 @@
  * Everything the app records — traces, suite results, baselines, notes, the
  * offline queue — stays on the device. Nothing is uploaded.
  *
- * Two reliability details worth naming:
+ * Three reliability details worth naming:
  *
  * 1. **Migrations are versioned** via `PRAGMA user_version`, so an OTA update
  *    that changes the schema does not meet a database it cannot read.
  * 2. **A corrupt database falls back to a clean store** instead of throwing on
  *    boot. An app that cannot start because of its own cache is unrecoverable
  *    for a user; losing local history is the far cheaper failure.
+ * 3. **Storage is bounded.** History is capped, and suite results are stored
+ *    without their span payloads, so the database cannot grow until the phone
+ *    complains and a screen cannot stall parsing megabytes on every visit.
  */
 
 import * as SQLite from 'expo-sqlite';
 
-import type { Run, SuiteResult } from '@/core/types';
+import type { Run, RunStatus, SuiteResult } from '@/core/types';
 
 const DB_NAME = 'agentprobe.db';
 const SCHEMA_VERSION = 1;
+
+/** Newest runs kept. The history list shows 100; the dashboard reads up to 500. */
+export const MAX_STORED_RUNS = 500;
+/** Newest suite results kept — more than any trend chart plots. */
+export const MAX_STORED_SUITE_RESULTS = 50;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS runs (
@@ -89,16 +97,28 @@ async function migrate(db: SQLite.SQLiteDatabase): Promise<void> {
   }
 }
 
+async function openAndMigrate(): Promise<SQLite.SQLiteDatabase> {
+  const db = await SQLite.openDatabaseAsync(DB_NAME);
+  try {
+    await migrate(db);
+    return db;
+  } catch (err) {
+    // The handle has to be closed before the file can be deleted. Leaving it
+    // open makes the delete fail, the reopen return the same unreadable
+    // database, and the "recovery" throw the original error a second time.
+    await db.closeAsync().catch(() => {});
+    throw err;
+  }
+}
+
 export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
   if (database) return database;
   if (opening) return opening;
 
   opening = (async () => {
     try {
-      const db = await SQLite.openDatabaseAsync(DB_NAME);
-      await migrate(db);
-      database = db;
-      return db;
+      database = await openAndMigrate();
+      return database;
     } catch (err) {
       // Boot-loop guard: a database we cannot open or migrate is discarded.
       console.warn('[db] unreadable database, resetting local store', err);
@@ -107,16 +127,30 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
       } catch {
         // Nothing further to try — fall through to a fresh open.
       }
-      const db = await SQLite.openDatabaseAsync(DB_NAME);
-      await migrate(db);
-      database = db;
-      return db;
+      database = await openAndMigrate();
+      return database;
     } finally {
       opening = null;
     }
   })();
 
   return opening;
+}
+
+/**
+ * One unreadable row must not take the whole list down with it. A payload that
+ * no longer parses is skipped; the rest of the history still renders.
+ */
+function parseRows<T>(rows: { payload: string }[]): T[] {
+  const parsed: T[] = [];
+  for (const row of rows) {
+    try {
+      parsed.push(JSON.parse(row.payload) as T);
+    } catch {
+      // Skip the damaged row.
+    }
+  }
+  return parsed;
 }
 
 // ---------------------------------------------------------------------------
@@ -145,29 +179,72 @@ export async function saveRun(run: Run): Promise<void> {
     run.chaosProfileId,
     JSON.stringify(run),
   );
+
+  // Trim to the retention cap. Best-effort: failing to prune is not a reason
+  // to report the save itself as failed.
+  await db
+    .runAsync(
+      `DELETE FROM runs WHERE id NOT IN
+         (SELECT id FROM runs ORDER BY startedAt DESC LIMIT ?)`,
+      MAX_STORED_RUNS,
+    )
+    .catch(() => {});
 }
 
 export interface RunFilter {
-  status?: Run['status'] | null;
+  status?: RunStatus | null;
+  /** Match any of these statuses. Ignored when `status` is set. */
+  statuses?: RunStatus[];
   limit?: number;
 }
 
 export async function listRuns(filter: RunFilter = {}): Promise<Run[]> {
   const db = await getDatabase();
   const limit = filter.limit ?? 100;
+  const statuses = filter.status ? [filter.status] : (filter.statuses ?? []);
 
-  const rows = filter.status
-    ? await db.getAllAsync<{ payload: string }>(
-        'SELECT payload FROM runs WHERE status = ? ORDER BY startedAt DESC LIMIT ?',
-        filter.status,
-        limit,
-      )
-    : await db.getAllAsync<{ payload: string }>(
-        'SELECT payload FROM runs ORDER BY startedAt DESC LIMIT ?',
-        limit,
-      );
+  const rows =
+    statuses.length > 0
+      ? await db.getAllAsync<{ payload: string }>(
+          `SELECT payload FROM runs WHERE status IN (${statuses.map(() => '?').join(', ')})
+           ORDER BY startedAt DESC LIMIT ?`,
+          ...statuses,
+          limit,
+        )
+      : await db.getAllAsync<{ payload: string }>(
+          'SELECT payload FROM runs ORDER BY startedAt DESC LIMIT ?',
+          limit,
+        );
 
-  return rows.map((row) => JSON.parse(row.payload) as Run);
+  return parseRows<Run>(rows);
+}
+
+/** The columns a chart needs, read without parsing a single trace payload. */
+export interface RunMetric {
+  status: RunStatus;
+  startedAt: number;
+  durationMs: number;
+  totalCostUsd: number;
+}
+
+export async function listRunMetrics(limit = MAX_STORED_RUNS): Promise<RunMetric[]> {
+  const db = await getDatabase();
+  return db.getAllAsync<RunMetric>(
+    `SELECT status, startedAt, durationMs, totalCostUsd FROM runs
+     ORDER BY startedAt DESC LIMIT ?`,
+    limit,
+  );
+}
+
+/** Run counts per status, for the history filter chips. */
+export async function countRunsByStatus(): Promise<Partial<Record<RunStatus, number>>> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ status: RunStatus; total: number }>(
+    'SELECT status, COUNT(*) AS total FROM runs GROUP BY status',
+  );
+  const counts: Partial<Record<RunStatus, number>> = {};
+  for (const row of rows) counts[row.status] = row.total;
+  return counts;
 }
 
 export async function getRun(id: string): Promise<Run | null> {
@@ -176,7 +253,7 @@ export async function getRun(id: string): Promise<Run | null> {
     'SELECT payload FROM runs WHERE id = ?',
     id,
   );
-  return row ? (JSON.parse(row.payload) as Run) : null;
+  return row ? (parseRows<Run>([row])[0] ?? null) : null;
 }
 
 export async function deleteRun(id: string): Promise<void> {
@@ -193,6 +270,25 @@ export async function clearRuns(): Promise<void> {
 // Suite results & baselines
 // ---------------------------------------------------------------------------
 
+/**
+ * Suite results are stored for the dashboard, which reads verdicts and timings
+ * — never spans. A full result carries every span of every repetition (60 runs
+ * for the golden suite), and the dashboard loads twenty of them on each visit;
+ * keeping the spans would mean parsing megabytes of JSON on the UI thread to
+ * draw three lines. The live result on the Evals screen keeps its full traces
+ * in memory.
+ */
+function withoutSpans(result: SuiteResult): SuiteResult {
+  return {
+    ...result,
+    cases: result.cases.map((entry) => ({
+      ...entry,
+      runs: entry.runs.map((run) => ({ ...run, spans: [] })),
+      assertionResults: [],
+    })),
+  };
+}
+
 export async function saveSuiteResult(result: SuiteResult): Promise<void> {
   const db = await getDatabase();
   await db.runAsync(
@@ -204,8 +300,16 @@ export async function saveSuiteResult(result: SuiteResult): Promise<void> {
     result.startedAt,
     result.passRate,
     result.chaosProfileId,
-    JSON.stringify(result),
+    JSON.stringify(withoutSpans(result)),
   );
+
+  await db
+    .runAsync(
+      `DELETE FROM suite_results WHERE id NOT IN
+         (SELECT id FROM suite_results ORDER BY startedAt DESC LIMIT ?)`,
+      MAX_STORED_SUITE_RESULTS,
+    )
+    .catch(() => {});
 }
 
 export async function listSuiteResults(limit = 30): Promise<SuiteResult[]> {
@@ -214,7 +318,12 @@ export async function listSuiteResults(limit = 30): Promise<SuiteResult[]> {
     'SELECT payload FROM suite_results ORDER BY startedAt DESC LIMIT ?',
     limit,
   );
-  return rows.map((row) => JSON.parse(row.payload) as SuiteResult);
+  return parseRows<SuiteResult>(rows);
+}
+
+export async function clearSuiteResults(): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('DELETE FROM suite_results');
 }
 
 /**
@@ -241,7 +350,7 @@ export async function getBaseline(suiteId: string): Promise<SuiteResult | null> 
     'SELECT payload FROM baselines WHERE suiteId = ?',
     suiteId,
   );
-  return row ? (JSON.parse(row.payload) as SuiteResult) : null;
+  return row ? (parseRows<SuiteResult>([row])[0] ?? null) : null;
 }
 
 export async function clearBaseline(suiteId: string): Promise<void> {
@@ -279,6 +388,21 @@ export async function listQueuedRuns(): Promise<QueuedRun[]> {
 export async function dequeueRun(id: string): Promise<void> {
   const db = await getDatabase();
   await db.runAsync('DELETE FROM queued_runs WHERE id = ?', id);
+}
+
+// ---------------------------------------------------------------------------
+// Notes
+// ---------------------------------------------------------------------------
+
+export async function countNotes(): Promise<number> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ total: number }>('SELECT COUNT(*) AS total FROM notes');
+  return row?.total ?? 0;
+}
+
+export async function clearNotes(): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('DELETE FROM notes');
 }
 
 // ---------------------------------------------------------------------------

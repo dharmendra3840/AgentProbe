@@ -14,6 +14,13 @@ export interface ModelRates {
   output: number;
   contextWindow: number;
   label: string;
+  /**
+   * Whether the model accepts `thinking: { type: "adaptive" }` and
+   * `output_config.effort`. Haiku 4.5 predates both and answers a request
+   * carrying either with a 400 — which matters most on the fallback ladder,
+   * where it is the last rung and the one tried during an outage.
+   */
+  adaptiveThinking: boolean;
 }
 
 export const MODEL_RATES: Record<ModelId, ModelRates> = {
@@ -22,20 +29,27 @@ export const MODEL_RATES: Record<ModelId, ModelRates> = {
     output: 25.0,
     contextWindow: 1_000_000,
     label: 'Opus 5',
+    adaptiveThinking: true,
   },
   'claude-sonnet-5': {
     input: 2.0,
     output: 10.0,
     contextWindow: 1_000_000,
     label: 'Sonnet 5',
+    adaptiveThinking: true,
   },
   'claude-haiku-4-5': {
     input: 1.0,
     output: 5.0,
     contextWindow: 200_000,
     label: 'Haiku 4.5',
+    adaptiveThinking: false,
   },
 };
+
+export function supportsAdaptiveThinking(model: ModelId): boolean {
+  return MODEL_RATES[model]?.adaptiveThinking ?? false;
+}
 
 const CACHE_READ_MULTIPLIER = 0.1;
 const CACHE_WRITE_MULTIPLIER = 1.25;

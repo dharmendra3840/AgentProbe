@@ -178,6 +178,34 @@ describe('runSuite', () => {
     expect(runCase).toHaveBeenCalledTimes(1);
     expect(result.cases).toHaveLength(1);
   });
+
+  it('does not score a run that was cancelled mid-flight', async () => {
+    const controller = new AbortController();
+    const baseline = await runSuite({ suite: suite(2), runCase: async () => makeRun() });
+
+    let calls = 0;
+    const runCase = vi.fn().mockImplementation(async () => {
+      calls += 1;
+      if (calls < 3) return makeRun();
+      // The agent loop reports cancellation as a Run, not a throw.
+      controller.abort();
+      return makeRun({ status: 'cancelled', output: '' });
+    });
+
+    const result = await runSuite({
+      suite: suite(2),
+      runCase,
+      baseline,
+      signal: controller.signal,
+    });
+
+    // C1 finished cleanly; C2 was interrupted on its first repetition. Scoring
+    // that interrupted run would report C2 as FAIL and REGRESSED — a regression
+    // invented by pressing Stop.
+    expect(result.cases.map((entry) => entry.caseId)).toEqual(['C1']);
+    expect(result.passRate).toBe(1);
+    expect(hasRegression(result)).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------

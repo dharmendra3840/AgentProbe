@@ -6,8 +6,11 @@ appId: com.emergent.agentprobe
 - tapOn:
     id: "agent-prompt"
 - inputText: "What's the weather in Delhi?"
-- tapOn: "Run"
+- tapOn:
+    id: "agent-run"
 - extendedWaitUntil:
-    visible: "Live trace"
+    visible: "Open trace"
     timeout: 30000
-- assertVisible: "Open trace"
+- scrollUntilVisible:
+    element: "Live trace"
+    direction: DOWN

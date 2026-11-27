@@ -206,6 +206,20 @@ interface CallModelParams {
   iteration: number;
 }
 
+/**
+ * The model's turn as it should appear in a trace: text, reasoning summary and
+ * tool requests kept; signatures and redacted payloads dropped. Those are
+ * opaque kilobyte-sized tokens that mean nothing to a reader and would bloat
+ * every stored and exported run.
+ */
+export function traceableContent(content: ContentBlock[]): unknown[] {
+  return content.map((block) => {
+    if (block.type === 'thinking') return { type: 'thinking', thinking: block.thinking };
+    if (block.type === 'redacted_thinking') return { type: 'redacted_thinking' };
+    return block;
+  });
+}
+
 /** Only infrastructure failures earn a cheaper model; a refusal or a bad schema would fail identically. */
 const FALLBACK_WORTHY = new Set(['network', 'timeout', 'rate_limit']);
 
@@ -276,6 +290,9 @@ async function callModelWithResilience(ctx: CallModelParams): Promise<ModelTurn>
               response: {
                 stopReason: turn.stopReason,
                 blocks: turn.content.map((block) => block.type),
+                // What the model actually said and asked for (FR-2.2). Without
+                // this a model-call span shows only that a turn happened.
+                content: traceableContent(turn.content),
               },
             });
             return turn;

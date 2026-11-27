@@ -270,15 +270,82 @@ export interface WireTool {
 }
 
 /**
+ * JSON Schema keywords that `strict: true` tool definitions do not accept.
+ * Length and range limits are the common ones, and Zod emits them for every
+ * `.min()` / `.max()`. Sending them does not weaken the guarantee — it gets the
+ * whole request rejected before the model ever runs.
+ */
+const STRICT_UNSUPPORTED_KEYWORDS = [
+  'minLength',
+  'maxLength',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'multipleOf',
+  'minItems',
+  'maxItems',
+  'uniqueItems',
+  'default',
+] as const;
+
+/**
+ * Rewrites a JSON Schema into the subset strict tool use accepts.
+ *
+ * Constraints are not thrown away: each one moves into the property's
+ * `description`, so the model is still told the rule, and the original Zod
+ * schema still enforces it on the way back in (`tool-runner.ts`). The wire
+ * schema guarantees shape; Zod guarantees the limits.
+ */
+export function toStrictJsonSchema(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(toStrictJsonSchema);
+  if (schema === null || typeof schema !== 'object') return schema;
+
+  const source = schema as Record<string, unknown>;
+  const output: Record<string, unknown> = {};
+  const moved: string[] = [];
+
+  for (const [key, value] of Object.entries(source)) {
+    if (key === '$schema') continue;
+    if ((STRICT_UNSUPPORTED_KEYWORDS as readonly string[]).includes(key)) {
+      moved.push(`${key}: ${JSON.stringify(value)}`);
+      continue;
+    }
+    // `properties` maps names to schemas — recurse into the values only, or a
+    // property that happens to be called "default" would be deleted.
+    if (key === 'properties' && value !== null && typeof value === 'object') {
+      output[key] = Object.fromEntries(
+        Object.entries(value as Record<string, unknown>).map(([name, child]) => [
+          name,
+          toStrictJsonSchema(child),
+        ]),
+      );
+      continue;
+    }
+    output[key] = toStrictJsonSchema(value);
+  }
+
+  if (moved.length > 0) {
+    const note = `(${moved.join(', ')})`;
+    output.description =
+      typeof output.description === 'string' ? `${output.description} ${note}` : note;
+  }
+
+  // Strict mode requires every object to be closed.
+  if (output.type === 'object') output.additionalProperties = false;
+
+  return output;
+}
+
+/**
  * One Zod schema drives both the tool definition sent to the model and the
  * runtime validation of what comes back. Two hand-maintained copies of a schema
  * drift, and the drift shows up as a crash on `undefined`.
  */
 export function toWireTool(tool: ToolDefinition): WireTool {
-  const jsonSchema = z.toJSONSchema(tool.schema, { io: 'input' }) as Record<
-    string,
-    unknown
-  >;
+  const jsonSchema = toStrictJsonSchema(
+    z.toJSONSchema(tool.schema, { io: 'input' }),
+  ) as Record<string, unknown>;
   return {
     name: tool.name,
     description: tool.description,

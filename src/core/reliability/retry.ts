@@ -68,6 +68,36 @@ export interface WithRetryOptions extends BackoffOptions {
 const defaultSleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Backoff the user can interrupt. Delays run up to `maxDelayMs` (8s by
+ * default); without this, pressing Stop during a backoff does nothing visible
+ * until the timer expires — and a Stop button that takes eight seconds reads as
+ * a hang.
+ */
+function sleepUnlessCancelled(
+  sleep: (ms: number) => Promise<void>,
+  ms: number,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  if (!signal) return sleep(ms);
+  if (signal.aborted) return Promise.reject(new CancelledError());
+
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => reject(new CancelledError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    sleep(ms).then(
+      () => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 export async function withRetry<T>(
   fn: (ctx: RetryContext) => Promise<T>,
   options: WithRetryOptions,
@@ -90,7 +120,7 @@ export async function withRetry<T>(
       }
       const delayMs = resolveDelayMs(attempt, lastError, options);
       options.onRetry?.(lastError, attempt, delayMs);
-      await sleep(delayMs);
+      await sleepUnlessCancelled(sleep, delayMs, options.signal);
     }
   }
 

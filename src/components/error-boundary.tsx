@@ -3,38 +3,27 @@
  *
  * A render crash in a reliability console that shows a white screen is a
  * particular kind of embarrassing. Every screen is wrapped, so a bad trace
- * payload takes out one tab and offers a recovery action instead of the app.
+ * payload takes out one screen and offers a recovery action instead of the app.
  *
  * The captured stack is shown inline rather than only logged: on a physical
  * device with no debugger attached, an on-screen stack is the only stack.
  */
 
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Appearance, Pressable, ScrollView, Text, View } from 'react-native';
 
-import { palettes, radius, space, type } from '@/constants/design';
+import { HIT_TARGET, palettes, radius, space, type } from '@/constants/design';
+import { recordCrash } from '@/runtime/crash-log';
 
 interface Props {
   children: ReactNode;
-  /** Screen name, so the recovery card says which tab failed. */
+  /** Screen name, so the recovery card says which screen failed. */
   label: string;
 }
 
 interface State {
   error: Error | null;
   stack: string | null;
-}
-
-const crashLog: { at: number; label: string; message: string; stack?: string }[] = [];
-
-/** Read by the dashboard so crashes are visible in-app, not just in a console. */
-export function getCrashLog() {
-  return [...crashLog];
-}
-
-export function recordCrash(label: string, error: Error, stack?: string) {
-  crashLog.unshift({ at: Date.now(), label, message: error.message, stack });
-  if (crashLog.length > 25) crashLog.length = 25;
 }
 
 export class ErrorBoundary extends Component<Props, State> {
@@ -46,7 +35,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     this.setState({ stack: info.componentStack ?? null });
-    recordCrash(this.props.label, error, info.componentStack ?? undefined);
+    recordCrash(this.props.label, error, info.componentStack ?? error.stack ?? undefined);
     console.error(`[${this.props.label}] render crash`, error);
   }
 
@@ -56,13 +45,22 @@ export class ErrorBoundary extends Component<Props, State> {
     const { error, stack } = this.state;
     if (!error) return this.props.children;
 
-    // Boundaries render outside the theme hook, so the palette is read
-    // directly; a broken screen must not depend on more React working.
-    const theme = palettes.dark;
+    // Read straight from the platform rather than through a hook: a boundary
+    // is a class, and a broken screen must not depend on more React working.
+    // It still follows the user's theme — a dark panel flashing up in a light
+    // app looks like a second failure.
+    const theme = palettes[Appearance.getColorScheme() === 'dark' ? 'dark' : 'light'];
 
     return (
-      <View style={{ flex: 1, backgroundColor: theme.bg, padding: space.lg }}>
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: theme.bg,
+          padding: space.lg,
+          paddingTop: space.xxl * 2,
+        }}>
         <View
+          accessibilityRole="alert"
           style={{
             backgroundColor: theme.surface,
             borderRadius: radius.lg,
@@ -74,21 +72,27 @@ export class ErrorBoundary extends Component<Props, State> {
           <Text style={[type.heading, { color: theme.danger }]}>
             {this.props.label} stopped rendering
           </Text>
-          <Text style={[type.caption, { color: theme.textMuted }]}>{error.message}</Text>
-
-          <Text
-            accessibilityRole="button"
-            onPress={this.reset}
-            style={[
-              type.label,
-              {
-                color: theme.accent,
-                marginTop: space.sm,
-                paddingVertical: space.sm,
-              },
-            ]}>
-            Try again
+          <Text style={[type.body, { color: theme.textMuted }]}>{error.message}</Text>
+          <Text style={[type.caption, { color: theme.textFaint }]}>
+            The rest of the app is unaffected, and this has been added to the crash log on the
+            Dashboard.
           </Text>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Try again"
+            onPress={this.reset}
+            style={({ pressed }) => ({
+              minHeight: HIT_TARGET,
+              marginTop: space.sm,
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderRadius: radius.md,
+              backgroundColor: theme.accent,
+              opacity: pressed ? 0.8 : 1,
+            })}>
+            <Text style={[type.label, { color: theme.onAccent }]}>Try again</Text>
+          </Pressable>
         </View>
 
         {stack ? (
@@ -99,7 +103,9 @@ export class ErrorBoundary extends Component<Props, State> {
               borderRadius: radius.sm,
             }}
             contentContainerStyle={{ padding: space.md }}>
-            <Text style={[type.mono, { color: theme.textFaint }]}>{stack.trim()}</Text>
+            <Text selectable style={[type.mono, { color: theme.textMuted }]}>
+              {stack.trim()}
+            </Text>
           </ScrollView>
         ) : null}
       </View>
@@ -127,7 +133,7 @@ export function installGlobalErrorHandlers() {
   if (errorUtils) {
     const previous = errorUtils.getGlobalHandler();
     errorUtils.setGlobalHandler((error, isFatal) => {
-      recordCrash(isFatal ? 'fatal' : 'uncaught', error, error.stack);
+      recordCrash(isFatal ? 'fatal' : 'uncaught', error, error?.stack);
       previous(error, isFatal);
     });
   }

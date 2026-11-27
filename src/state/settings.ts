@@ -8,8 +8,14 @@
 
 import { create } from 'zustand';
 
+import { CHAOS_PROFILES } from '@/core/chaos/engine';
+import { MODEL_RATES } from '@/core/pricing';
 import type { EffortLevel, ModelId } from '@/core/types';
 import { getSetting, setSetting } from '@/runtime/db';
+
+export const EFFORT_LEVELS: EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const MODEL_IDS = Object.keys(MODEL_RATES) as ModelId[];
+export const REPETITION_OPTIONS = [1, 3, 5];
 
 export interface SettingsState {
   /** Where the app sends model traffic. Never contains a key. */
@@ -23,17 +29,20 @@ export interface SettingsState {
   /** Repetitions per eval case; >= 3 is what makes flake detection possible. */
   repetitions: number;
   hydrated: boolean;
+  /** Set when a change could not be written, so it is not silently lost. */
+  persistError: string | null;
 
   hydrate: () => Promise<void>;
   set: <K extends keyof PersistedSettings>(key: K, value: PersistedSettings[K]) => void;
+  reset: () => void;
 }
 
-type PersistedSettings = Pick<
+export type PersistedSettings = Pick<
   SettingsState,
   'baseUrl' | 'useMockModel' | 'model' | 'effort' | 'chaosProfileId' | 'repetitions'
 >;
 
-const DEFAULTS: PersistedSettings = {
+export const DEFAULT_SETTINGS: PersistedSettings = {
   // localhost works for an emulator; a physical device needs the LAN address of
   // the machine running the proxy. Surfaced in the UI rather than buried here.
   baseUrl: 'http://localhost:8787',
@@ -48,26 +57,53 @@ const DEFAULTS: PersistedSettings = {
 
 const KEY_PREFIX = 'settings.';
 
+/**
+ * What a stored value must look like to be trusted. A setting written by an
+ * older build — a model id since removed, a chaos profile since renamed — would
+ * otherwise be loaded verbatim and fail later, somewhere far from the cause.
+ */
+const VALIDATORS: { [K in keyof PersistedSettings]: (value: unknown) => boolean } = {
+  baseUrl: (value) => typeof value === 'string' && /^https?:\/\/\S+$/i.test(value),
+  useMockModel: (value) => typeof value === 'boolean',
+  model: (value) => MODEL_IDS.includes(value as ModelId),
+  effort: (value) => EFFORT_LEVELS.includes(value as EffortLevel),
+  chaosProfileId: (value) =>
+    value === null || CHAOS_PROFILES.some((profile) => profile.id === value),
+  repetitions: (value) =>
+    typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 10,
+};
+
 function parse<K extends keyof PersistedSettings>(
   key: K,
   raw: string | null,
 ): PersistedSettings[K] {
-  if (raw === null) return DEFAULTS[key];
+  if (raw === null) return DEFAULT_SETTINGS[key];
   try {
-    return JSON.parse(raw) as PersistedSettings[K];
+    const value: unknown = JSON.parse(raw);
+    return VALIDATORS[key](value) ? (value as PersistedSettings[K]) : DEFAULT_SETTINGS[key];
   } catch {
-    return DEFAULTS[key];
+    return DEFAULT_SETTINGS[key];
   }
 }
 
+/** Trims and drops a trailing slash so `${baseUrl}/v1/...` never doubles it. */
+export function normalizeBaseUrl(input: string): string {
+  return input.trim().replace(/\/+$/, '');
+}
+
+export function isValidBaseUrl(input: string): boolean {
+  return VALIDATORS.baseUrl(normalizeBaseUrl(input));
+}
+
 export const useSettings = create<SettingsState>((set, get) => ({
-  ...DEFAULTS,
+  ...DEFAULT_SETTINGS,
   hydrated: false,
+  persistError: null,
 
   hydrate: async () => {
     if (get().hydrated) return;
     try {
-      const keys = Object.keys(DEFAULTS) as (keyof PersistedSettings)[];
+      const keys = Object.keys(DEFAULT_SETTINGS) as (keyof PersistedSettings)[];
       const entries = await Promise.all(
         keys.map(async (key) => [key, parse(key, await getSetting(KEY_PREFIX + key))] as const),
       );
@@ -80,7 +116,22 @@ export const useSettings = create<SettingsState>((set, get) => ({
   },
 
   set: (key, value) => {
-    set({ [key]: value } as unknown as Partial<SettingsState>);
-    void setSetting(KEY_PREFIX + key, JSON.stringify(value));
+    set({ [key]: value, persistError: null } as unknown as Partial<SettingsState>);
+    setSetting(KEY_PREFIX + key, JSON.stringify(value)).catch((err: unknown) => {
+      // The in-memory value stands for this session; say that it will not
+      // survive a restart rather than let it revert without explanation.
+      set({
+        persistError: `Could not save this setting (${
+          err instanceof Error ? err.message : String(err)
+        }). It applies until the app restarts.`,
+      });
+    });
+  },
+
+  reset: () => {
+    set({ ...DEFAULT_SETTINGS, persistError: null });
+    for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
+      setSetting(KEY_PREFIX + key, JSON.stringify(value)).catch(() => {});
+    }
   },
 }));

@@ -50,6 +50,25 @@ describe('SseParser', () => {
     const parser = new SseParser();
     expect(() => parser.push('event: x\ndata: {not json}\n\n')).toThrow(/Malformed SSE/);
   });
+
+  it('finds frame boundaries in a CRLF stream', () => {
+    // A proxy that rewrites line endings must not make a healthy stream look
+    // truncated: with only `\n\n` as the delimiter, nothing here would parse.
+    const parser = new SseParser();
+    const events = parser.push(
+      'event: ping\r\ndata: {}\r\n\r\nevent: message_stop\r\ndata: {}\r\n\r\n',
+    );
+    expect(events.map((event) => event.event)).toEqual(['ping', 'message_stop']);
+  });
+
+  it('joins a CRLF that was split across two chunks', () => {
+    const parser = new SseParser();
+    expect(parser.push('event: message_stop\r\ndata: {}\r')).toHaveLength(0);
+    expect(parser.push('\n\r')).toHaveLength(0);
+    const events = parser.push('\n');
+    expect(events).toHaveLength(1);
+    expect(events[0].event).toBe('message_stop');
+  });
 });
 
 describe('MessageAccumulator', () => {
@@ -180,6 +199,97 @@ describe('MessageAccumulator', () => {
     expect(() =>
       accumulator.handle({ event: 'error', data: { error: { message: 'overloaded' } } }),
     ).toThrow('overloaded');
+  });
+
+  it('keeps transient mid-stream errors retryable', () => {
+    const errorFor = (type: string) => {
+      try {
+        new MessageAccumulator().handle({
+          event: 'error',
+          data: { error: { type, message: type } },
+        });
+      } catch (err) {
+        return err as { taxonomy: string; retryable: boolean };
+      }
+      throw new Error('expected a throw');
+    };
+
+    // An overload that arrives after the 200 is still an overload: it has to
+    // reach the retry layer, not be filed under `unknown` and end the run.
+    expect(errorFor('overloaded_error')).toMatchObject({ taxonomy: 'network', retryable: true });
+    expect(errorFor('api_error')).toMatchObject({ taxonomy: 'network', retryable: true });
+    expect(errorFor('rate_limit_error')).toMatchObject({ taxonomy: 'rate_limit', retryable: true });
+    expect(errorFor('invalid_request_error')).toMatchObject({
+      taxonomy: 'unknown',
+      retryable: false,
+    });
+  });
+
+  it('keeps the signature on a thinking block so it can be replayed', () => {
+    const accumulator = new MessageAccumulator();
+    feed(accumulator, [
+      ['message_start', { message: { model: 'claude-opus-5' } }],
+      ['content_block_start', { index: 0, content_block: { type: 'thinking', thinking: '' } }],
+      ['content_block_delta', { index: 0, delta: { type: 'thinking_delta', thinking: 'Plan.' } }],
+      ['content_block_delta', { index: 0, delta: { type: 'signature_delta', signature: 'sig-a' } }],
+      ['content_block_delta', { index: 0, delta: { type: 'signature_delta', signature: 'bc' } }],
+      ['content_block_stop', { index: 0 }],
+      [
+        'content_block_start',
+        { index: 1, content_block: { type: 'tool_use', id: 'tu_1', name: 'calculate' } },
+      ],
+      ['content_block_delta', { index: 1, delta: { type: 'input_json_delta', partial_json: '{}' } }],
+      ['content_block_stop', { index: 1 }],
+      ['message_delta', { delta: { stop_reason: 'tool_use' } }],
+      ['message_stop', {}],
+    ]);
+
+    // The assistant turn is sent back verbatim on the next request. A thinking
+    // block without its signature is rejected there, ending the tool loop.
+    expect(accumulator.finish().content[0]).toEqual({
+      type: 'thinking',
+      thinking: 'Plan.',
+      signature: 'sig-abc',
+    });
+  });
+
+  it('passes redacted thinking through untouched', () => {
+    const accumulator = new MessageAccumulator();
+    feed(accumulator, [
+      ['message_start', { message: { model: 'claude-opus-5' } }],
+      [
+        'content_block_start',
+        { index: 0, content_block: { type: 'redacted_thinking', data: 'opaque==' } },
+      ],
+      ['content_block_stop', { index: 0 }],
+      ['content_block_start', { index: 1, content_block: { type: 'text', text: '' } }],
+      ['content_block_delta', { index: 1, delta: { type: 'text_delta', text: 'Done.' } }],
+      ['content_block_stop', { index: 1 }],
+      ['message_delta', { delta: { stop_reason: 'end_turn' } }],
+      ['message_stop', {}],
+    ]);
+
+    const turn = accumulator.finish();
+    expect(turn.content[0]).toEqual({ type: 'redacted_thinking', data: 'opaque==' });
+    expect(textOf(turn.content)).toBe('Done.');
+  });
+
+  it('drops an empty text block, which the API would reject on replay', () => {
+    const accumulator = new MessageAccumulator();
+    feed(accumulator, [
+      ['message_start', { message: { model: 'claude-opus-5' } }],
+      ['content_block_start', { index: 0, content_block: { type: 'text', text: '' } }],
+      ['content_block_stop', { index: 0 }],
+      [
+        'content_block_start',
+        { index: 1, content_block: { type: 'tool_use', id: 'tu_1', name: 'calculate' } },
+      ],
+      ['content_block_stop', { index: 1 }],
+      ['message_delta', { delta: { stop_reason: 'tool_use' } }],
+      ['message_stop', {}],
+    ]);
+
+    expect(accumulator.finish().content.map((block) => block.type)).toEqual(['tool_use']);
   });
 
   it('ignores ping and unknown events', () => {

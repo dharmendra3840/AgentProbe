@@ -6,9 +6,15 @@ appId: com.emergent.agentprobe
 - tapOn:
     id: "agent-prompt"
 - inputText: "What's the weather in Delhi?"
-- tapOn: "Run"
+- tapOn:
+    id: "agent-run"
 - extendedWaitUntil:
     visible: "Open trace"
     timeout: 30000
 - tapOn: "Open trace"
+# The export action is in the header, so it is on screen however long the
+# trace below it is.
 - assertVisible: "Export trace JSON"
+- scrollUntilVisible:
+    element: "Replay against current settings"
+    direction: DOWN

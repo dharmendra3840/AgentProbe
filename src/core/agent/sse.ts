@@ -11,8 +11,10 @@
 import { AgentError } from '../taxonomy';
 import type {
   ContentBlock,
+  ErrorClass,
   ModelId,
   ModelTurn,
+  RedactedThinkingBlock,
   StopReason,
   ThinkingBlock,
   TextBlock,
@@ -34,7 +36,15 @@ export class SseParser {
   private buffer = '';
 
   push(chunk: string): SseEvent[] {
-    this.buffer += chunk;
+    // Normalise CRLF before looking for a frame boundary. The SSE spec allows
+    // `\r\n` line endings and intermediaries do rewrite them; searching only
+    // for `\n\n` would then never find a frame, buffer the whole stream, and
+    // report a healthy response as truncated. A lone trailing `\r` is held
+    // back so a `\r\n` split across two chunks is still joined.
+    const combined = this.buffer + chunk;
+    const heldBack = combined.endsWith('\r') ? '\r' : '';
+    this.buffer =
+      (heldBack ? combined.slice(0, -1) : combined).replace(/\r\n/g, '\n') + heldBack;
     const events: SseEvent[] = [];
 
     let separatorIndex = this.buffer.indexOf('\n\n');
@@ -133,8 +143,11 @@ export class MessageAccumulator {
         this.sawMessageStop = true;
         break;
       case 'error': {
-        const error = data.error as { message?: string } | undefined;
-        throw new AgentError('unknown', error?.message ?? 'Stream error');
+        const error = data.error as { type?: string; message?: string } | undefined;
+        throw new AgentError(
+          classifyStreamError(error?.type),
+          error?.message ?? 'Stream error',
+        );
       }
       default:
         break; // ping and unknown events are safely ignorable
@@ -163,7 +176,19 @@ export class MessageAccumulator {
       } satisfies ToolUseBlock;
       this.callbacks.onToolUseStart?.(String(raw.name ?? ''));
     } else if (raw.type === 'thinking') {
-      block = { type: 'thinking', thinking: String(raw.thinking ?? '') } satisfies ThinkingBlock;
+      block = {
+        type: 'thinking',
+        thinking: String(raw.thinking ?? ''),
+        ...(typeof raw.signature === 'string' && raw.signature.length > 0
+          ? { signature: raw.signature }
+          : {}),
+      } satisfies ThinkingBlock;
+    } else if (raw.type === 'redacted_thinking') {
+      // Opaque by design: kept byte-for-byte so it can be replayed next turn.
+      block = {
+        type: 'redacted_thinking',
+        data: String(raw.data ?? ''),
+      } satisfies RedactedThinkingBlock;
     } else {
       block = { type: 'text', text: String(raw.text ?? '') } satisfies TextBlock;
     }
@@ -185,6 +210,11 @@ export class MessageAccumulator {
       const text = String(delta.thinking ?? '');
       entry.block.thinking += text;
       this.callbacks.onThinkingDelta?.(text);
+    } else if (delta.type === 'signature_delta' && entry.block.type === 'thinking') {
+      // Arrives just before content_block_stop. Dropping it produces a block
+      // the API refuses to accept back, so the *next* request 400s — a failure
+      // that only shows up on a live model, on the second turn of a tool loop.
+      entry.block.signature = (entry.block.signature ?? '') + String(delta.signature ?? '');
     } else if (delta.type === 'input_json_delta') {
       entry.jsonBuffer += String(delta.partial_json ?? '');
     }
@@ -242,7 +272,12 @@ export class MessageAccumulator {
     }
     return {
       model: this.model ?? 'claude-opus-5',
-      content: this.blocks.filter(Boolean).map((entry) => entry.block),
+      content: this.blocks
+        .filter(Boolean)
+        .map((entry) => entry.block)
+        // An empty text block is legal to receive and illegal to send back:
+        // the API rejects it on the next turn of the loop.
+        .filter((block) => block.type !== 'text' || block.text.length > 0),
       stopReason: this.stopReason ?? 'end_turn',
       stopDetails: this.stopDetails,
       usage: this.usage,
@@ -255,6 +290,26 @@ export class MessageAccumulator {
       content: this.blocks.filter(Boolean).map((entry) => entry.block),
       usage: this.usage,
     };
+  }
+}
+
+/**
+ * A mid-stream `error` event carries the same `type` an HTTP error body would.
+ * Overload and server faults are transient and must stay retryable — filing
+ * them all under `unknown` would turn a brief capacity blip into a failed run
+ * with no retry and no fallback.
+ */
+function classifyStreamError(type: string | undefined): ErrorClass {
+  switch (type) {
+    case 'rate_limit_error':
+      return 'rate_limit';
+    case 'timeout_error':
+      return 'timeout';
+    case 'overloaded_error':
+    case 'api_error':
+      return 'network';
+    default:
+      return 'unknown';
   }
 }
 

@@ -1,5 +1,5 @@
 /**
- * Run orchestration for the UI (PRD FR-1.5, FR-2.4, FR-3.6).
+ * Run orchestration for the UI (PRD FR-1.2, FR-1.5, FR-2.4, FR-3.6).
  *
  * Owns the one live run, the persisted history, and the offline queue. The
  * queue is the part worth reading: when the device has no connectivity we do
@@ -21,7 +21,9 @@ import {
   createToolContext,
   createTransport,
 } from '@/runtime/agent';
+import { setActiveRunId } from '@/runtime/crash-log';
 import {
+  countRunsByStatus,
   dequeueRun,
   enqueueRun,
   listQueuedRuns,
@@ -35,20 +37,44 @@ import { useSettings } from './settings';
 export interface RunsState {
   liveRun: Run | null;
   isRunning: boolean;
+  /**
+   * Text of the model turn currently streaming, before it is committed to
+   * `liveRun.output`. Rendered as it arrives (FR-1.2) — a live model can take
+   * many seconds to finish a turn, and until then there is otherwise nothing
+   * on screen but a spinner.
+   */
+  streamingText: string;
   history: Run[];
+  /** Run counts per status across all stored history, for the filter chips. */
+  statusCounts: Partial<Record<RunStatus, number>>;
   queued: QueuedRun[];
+  /** True while queued runs are being dispatched after a reconnect. */
+  isFlushing: boolean;
   filter: RunStatus | null;
   lastError: string | null;
+  /** Traces pasted in from elsewhere this session. Never written to disk. */
+  imported: Record<string, Run>;
 
   startRun: (input: string) => Promise<Run | null>;
   cancel: () => void;
   loadHistory: (filter?: RunStatus | null) => Promise<void>;
   refreshQueue: () => Promise<void>;
   flushQueue: () => Promise<void>;
+  discardQueued: (id: string) => Promise<void>;
+  addImported: (run: Run) => void;
   clearLive: () => void;
 }
 
 let abortController: AbortController | null = null;
+
+/**
+ * Module-level rather than store state on purpose: these guard the gap between
+ * a call starting and the first `await` resolving, where two calls can both
+ * read `isRunning === false`. A double tap — or two reconnect events, which
+ * arrive in pairs on most networks — would otherwise each start a run.
+ */
+let starting = false;
+let flushing = false;
 
 async function isOnline(): Promise<boolean> {
   try {
@@ -61,66 +87,136 @@ async function isOnline(): Promise<boolean> {
   }
 }
 
+/**
+ * Streamed text arrives in fragments of a few characters, far faster than it
+ * is worth re-rendering a screen. Deltas are coalesced into at most one store
+ * update per frame-ish interval.
+ */
+const STREAM_FLUSH_MS = 50;
+
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 export const useRuns = create<RunsState>((set, get) => ({
   liveRun: null,
   isRunning: false,
+  streamingText: '',
   history: [],
+  statusCounts: {},
   queued: [],
+  isFlushing: false,
   filter: null,
   lastError: null,
+  imported: {},
 
   startRun: async (input: string) => {
-    if (get().isRunning) return null;
-
-    const settings = useSettings.getState();
-    const chaosProfileId = settings.chaosProfileId;
-
-    // The mock model never touches the network, so an offline device can still
-    // demo the full loop; only a live model call needs to be queued.
-    if (!settings.useMockModel && !(await isOnline())) {
-      const entry: QueuedRun = {
-        id: newRunId(),
-        input,
-        chaosProfileId,
-        createdAt: Date.now(),
-      };
-      await enqueueRun(entry);
-      await get().refreshQueue();
-      set({
-        lastError: 'Offline — run queued and will dispatch on reconnect.',
-        liveRun: null,
-      });
-      return null;
-    }
-
-    abortController = new AbortController();
-    set({ isRunning: true, lastError: null, liveRun: null });
+    if (starting || get().isRunning || flushing) return null;
+    starting = true;
 
     try {
-      const run = await runAgent({
-        config: createAgentConfig(settings),
-        input,
-        transport: createTransport(settings),
-        toolContext: createToolContext(),
-        chaos: new ChaosEngine(findProfile(chaosProfileId)),
-        signal: abortController.signal,
-        onUpdate: (snapshot) => set({ liveRun: snapshot }),
-      });
+      const settings = useSettings.getState();
+      const chaosProfileId = settings.chaosProfileId;
 
-      await saveRun(run);
-      set({ liveRun: run, isRunning: false });
-      await get().loadHistory(get().filter);
-      return run;
+      // The mock model never touches the network, so an offline device can
+      // still demo the full loop; only a live model call needs to be queued.
+      if (!settings.useMockModel && !(await isOnline())) {
+        const entry: QueuedRun = {
+          id: newRunId(),
+          input,
+          chaosProfileId,
+          createdAt: Date.now(),
+        };
+        await enqueueRun(entry);
+        await get().refreshQueue();
+        set({
+          lastError: 'You are offline. This run is queued and will start when you reconnect.',
+          liveRun: null,
+          streamingText: '',
+        });
+        return null;
+      }
+
+      const controller = new AbortController();
+      abortController = controller;
+      const runId = newRunId();
+      setActiveRunId(runId);
+      set({ isRunning: true, lastError: null, liveRun: null, streamingText: '' });
+
+      // -- streamed text ----------------------------------------------------
+      let pendingText = '';
+      let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const publishText = () => {
+        flushTimer = null;
+        set({ streamingText: pendingText });
+      };
+      const resetText = () => {
+        pendingText = '';
+        if (flushTimer) clearTimeout(flushTimer);
+        flushTimer = null;
+      };
+
+      try {
+        const run = await runAgent({
+          config: createAgentConfig(settings),
+          input,
+          runId,
+          transport: createTransport(settings),
+          toolContext: createToolContext(),
+          chaos: new ChaosEngine(findProfile(chaosProfileId)),
+          signal: controller.signal,
+          onTextDelta: (text) => {
+            pendingText += text;
+            if (!flushTimer) flushTimer = setTimeout(publishText, STREAM_FLUSH_MS);
+          },
+          onUpdate: (snapshot) => {
+            // Partial text belongs to the model call that is open right now.
+            // Once that call closes it is either committed to `output` (and
+            // would be shown twice) or it failed and is about to be retried
+            // (and would be glued to the front of the retry's answer).
+            const modelCallOpen = snapshot.spans.some(
+              (span) => span.type === 'llm_call' && span.endedAt === null,
+            );
+            if (!modelCallOpen) {
+              resetText();
+              set({ liveRun: snapshot, streamingText: '' });
+              return;
+            }
+            set({ liveRun: snapshot });
+          },
+        });
+
+        resetText();
+        set({ liveRun: run, isRunning: false, streamingText: '' });
+
+        // Persisting is separate from running: if the write fails, the run
+        // still happened and its trace is still on screen. Say so instead of
+        // discarding the result.
+        try {
+          await saveRun(run);
+          await get().loadHistory(get().filter);
+        } catch (err) {
+          set({
+            lastError: `This run finished but could not be saved to history: ${messageOf(err)}`,
+          });
+        }
+        return run;
+      } catch (err) {
+        // runAgent is total — it returns a failed Run rather than throwing — so
+        // reaching here means something outside the loop broke (config, tools).
+        resetText();
+        set({ isRunning: false, streamingText: '', lastError: messageOf(err) });
+        return null;
+      } finally {
+        if (abortController === controller) abortController = null;
+        setActiveRunId(null);
+      }
     } catch (err) {
-      // runAgent is total — it returns a failed Run rather than throwing — so
-      // reaching here means something outside the loop broke (storage, config).
-      set({
-        isRunning: false,
-        lastError: err instanceof Error ? err.message : String(err),
-      });
+      set({ isRunning: false, lastError: messageOf(err) });
       return null;
     } finally {
-      abortController = null;
+      starting = false;
     }
   },
 
@@ -130,8 +226,11 @@ export const useRuns = create<RunsState>((set, get) => ({
 
   loadHistory: async (filter) => {
     const nextFilter = filter === undefined ? get().filter : filter;
-    const history = await listRuns({ status: nextFilter, limit: 100 });
-    set({ history, filter: nextFilter });
+    const [history, statusCounts] = await Promise.all([
+      listRuns({ status: nextFilter, limit: 100 }),
+      countRunsByStatus(),
+    ]);
+    set({ history, statusCounts, filter: nextFilter });
   },
 
   refreshQueue: async () => {
@@ -139,31 +238,77 @@ export const useRuns = create<RunsState>((set, get) => ({
   },
 
   flushQueue: async () => {
-    if (get().isRunning) return;
-    const queued = await listQueuedRuns();
-    if (queued.length === 0) return;
-    if (!(await isOnline())) return;
+    // Re-entrancy guard. Connectivity listeners fire more than once per
+    // reconnect, and boot calls this too; without the lock each caller reads
+    // the same queue and dispatches every entry again — re-running the user's
+    // request and repeating its side effects.
+    if (flushing || starting || get().isRunning) return;
+    flushing = true;
 
-    const settings = useSettings.getState();
+    try {
+      const queued = await listQueuedRuns();
+      if (queued.length === 0) return;
+      if (!(await isOnline())) return;
 
-    for (const entry of queued) {
-      const run = await runAgent({
-        config: createAgentConfig(settings),
-        input: entry.input,
-        transport: createTransport(settings),
-        toolContext: createToolContext(),
-        chaos: new ChaosEngine(findProfile(entry.chaosProfileId)),
-        runId: entry.id,
-      });
-      await saveRun(run);
-      await dequeueRun(entry.id);
+      const settings = useSettings.getState();
+      set({ isFlushing: true, lastError: null });
+
+      for (const entry of queued) {
+        // Claim the entry before running it. If the app dies mid-run, a run
+        // that is lost is recoverable by the user; a run that executes twice
+        // (two notes, two charges) is not.
+        await dequeueRun(entry.id);
+        set({ queued: get().queued.filter((item) => item.id !== entry.id) });
+
+        const controller = new AbortController();
+        abortController = controller;
+        setActiveRunId(entry.id);
+        set({ isRunning: true, liveRun: null, streamingText: '' });
+
+        try {
+          const run = await runAgent({
+            config: createAgentConfig(settings),
+            input: entry.input,
+            transport: createTransport(settings),
+            toolContext: createToolContext(),
+            chaos: new ChaosEngine(findProfile(entry.chaosProfileId)),
+            runId: entry.id,
+            signal: controller.signal,
+            onUpdate: (snapshot) => set({ liveRun: snapshot }),
+          });
+          set({ liveRun: run, isRunning: false });
+          await saveRun(run);
+        } catch (err) {
+          set({
+            isRunning: false,
+            lastError: `A queued run could not be completed: ${messageOf(err)}`,
+          });
+        } finally {
+          if (abortController === controller) abortController = null;
+          setActiveRunId(null);
+        }
+
+        // Stop was pressed: leave the rest queued for the next reconnect.
+        if (controller.signal.aborted) break;
+      }
+    } catch (err) {
+      set({ lastError: `Could not dispatch queued runs: ${messageOf(err)}` });
+    } finally {
+      flushing = false;
+      set({ isFlushing: false, isRunning: false });
+      await get().refreshQueue().catch(() => {});
+      await get().loadHistory(get().filter).catch(() => {});
     }
-
-    await get().refreshQueue();
-    await get().loadHistory(get().filter);
   },
 
-  clearLive: () => set({ liveRun: null, lastError: null }),
+  discardQueued: async (id) => {
+    await dequeueRun(id);
+    await get().refreshQueue();
+  },
+
+  addImported: (run) => set({ imported: { ...get().imported, [run.id]: run } }),
+
+  clearLive: () => set({ liveRun: null, lastError: null, streamingText: '' }),
 }));
 
 /**

@@ -25,6 +25,8 @@ export interface IdempotencyStoreOptions {
 
 export class IdempotencyStore {
   private readonly entries = new Map<string, IdempotencyRecord>();
+  /** Writes that have started but not yet resolved, by key. */
+  private readonly inFlight = new Map<string, Promise<unknown>>();
   private readonly ttlMs: number;
   private readonly maxEntries: number;
   private readonly now: () => number;
@@ -67,15 +69,37 @@ export class IdempotencyStore {
       existing.replays += 1;
       return { result: existing.result, replayed: true };
     }
-    const result = await fn();
-    this.entries.set(key, {
-      key,
-      result,
-      createdAt: this.now(),
-      replays: 0,
-    });
-    this.evictExpired();
-    return { result, replayed: false };
+
+    // A second call that arrives while the first is still writing must wait
+    // for it rather than start its own. Tool calls from one model turn run
+    // concurrently, so two `saveNote` blocks sharing a key would otherwise both
+    // miss the completed-entries map and both write — the duplicate this class
+    // exists to prevent, reintroduced by a race.
+    const pending = this.inFlight.get(key) as Promise<T> | undefined;
+    if (pending) {
+      const result = await pending;
+      const record = this.entries.get(key);
+      if (record) record.replays += 1;
+      return { result, replayed: true };
+    }
+
+    const work = fn();
+    this.inFlight.set(key, work);
+    try {
+      const result = await work;
+      this.entries.set(key, {
+        key,
+        result,
+        createdAt: this.now(),
+        replays: 0,
+      });
+      this.evictExpired();
+      return { result, replayed: false };
+    } finally {
+      // Cleared on failure too: a write that threw did not happen, so the next
+      // attempt with this key has to be allowed to run.
+      this.inFlight.delete(key);
+    }
   }
 
   get size(): number {
@@ -84,5 +108,6 @@ export class IdempotencyStore {
 
   clear(): void {
     this.entries.clear();
+    this.inFlight.clear();
   }
 }

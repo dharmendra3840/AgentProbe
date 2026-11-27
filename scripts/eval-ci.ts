@@ -15,6 +15,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 import { DEFAULT_AGENT } from '../src/core/agent/config';
+import { CHAOS_PROFILES, findProfile } from '../src/core/chaos/engine';
 import { IdempotencyStore } from '../src/core/reliability/idempotency';
 import { HttpModelTransport } from '../src/core/agent/transport';
 import { createCaseRunner } from '../src/core/evals/harness';
@@ -65,6 +66,16 @@ function writeFile(path: string, contents: string): void {
 
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
+
+  // An unknown profile id resolves to "no chaos" further down, while the report
+  // would still be labelled with the name that was typed — so a typo prints a
+  // perfect resilience score for a fault profile that never ran. Refuse it.
+  if (args.chaos !== null && args.chaos !== 'none' && !findProfile(args.chaos)) {
+    const known = CHAOS_PROFILES.map((profile) => profile.id).join(', ');
+    console.error(`Unknown chaos profile "${args.chaos}". Known profiles: ${known}`);
+    return 2;
+  }
+  if (args.chaos === 'none') args.chaos = null;
 
   // Pin the planted flake unless we are explicitly measuring flakiness, so the
   // gate itself does not flap. `--reps 5` with MOCK_DETERMINISTIC unset is how
