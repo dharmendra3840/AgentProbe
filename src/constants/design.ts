@@ -10,14 +10,19 @@
  * Both themes are defined in full; nothing is derived by opacity tricks that
  * collapse to mud on one of them.
  *
+ * Brand: AgentProbe is a flight recorder for AI agents. Recorders are painted
+ * orange so they can be found after a crash; this app is what you open after
+ * an agent run goes wrong. Recorder orange is the brand fill, with ink on top
+ * like a recorder's stencil, over warm graphite. Figures and labels are set in
+ * IBM Plex Mono — the instrument panel. See assets/brand/ for the mark.
+ *
  * Contrast: every text token below measures at least 4.5:1 against `bg`,
  * `surface` and `surfaceAlt` in its own theme, and the semantic colours hold
  * 4.5:1 on their own 14% tint (the badge background). The numbers were
- * computed, not eyeballed — the previous `textFaint` was 2.7:1 in light mode,
- * and it was the colour of every timestamp and hint in the app.
+ * computed, not eyeballed.
  */
 
-import { Platform, useColorScheme, type FontVariant } from 'react-native';
+import { useColorScheme } from 'react-native';
 
 import type { CaseVerdict, ErrorClass, RunStatus, SpanType } from '@/core/types';
 
@@ -31,10 +36,18 @@ export interface Palette {
   text: string;
   textMuted: string;
   textFaint: string;
+  /** Interactive text and selection: links, the active tab, chosen chips. */
   accent: string;
   /** Text and icons drawn on top of `accent`. */
   onAccent: string;
   accentMuted: string;
+  /**
+   * Recorder orange — the brand colour, used as a fill (primary buttons, the
+   * mark). Never as text on a light surface: it is 2.9:1 there.
+   */
+  brand: string;
+  /** Ink on recorder orange, like the stencil on a flight recorder. 5.9:1. */
+  onBrand: string;
   success: string;
   warning: string;
   danger: string;
@@ -42,45 +55,52 @@ export interface Palette {
   overlay: string;
 }
 
+/**
+ * Warm graphite and paper rather than the cool blue-grey every console ships
+ * with, so the orange reads as signal rather than decoration.
+ */
 const light: Palette = {
-  bg: '#F6F7F9',
-  surface: '#FFFFFF',
-  surfaceAlt: '#EFF1F5',
+  bg: '#F5F3EE',
+  surface: '#FFFDF9',
+  surfaceAlt: '#EDEAE3',
   surfaceRaised: '#FFFFFF',
-  border: '#E1E4EA',
-  borderStrong: '#C9CED8',
-  text: '#12151A',
-  textMuted: '#4B5563',
-  textFaint: '#5F6B7A',
-  accent: '#1D4ED8',
+  border: '#E2DED5',
+  borderStrong: '#CBC5B9',
+  text: '#17140F',
+  textMuted: '#4F4A41',
+  textFaint: '#635D52',
+  accent: '#9E2F08',
   onAccent: '#FFFFFF',
-  accentMuted: '#DBE7FE',
-  success: '#166534',
-  warning: '#92400E',
-  danger: '#9F1239',
-  info: '#155E75',
-  overlay: 'rgba(9, 12, 18, 0.45)',
+  accentMuted: '#FBE2D5',
+  brand: '#FF5B1F',
+  onBrand: '#17140F',
+  success: '#17602F',
+  warning: '#7A4F00',
+  danger: '#B0103A',
+  info: '#1C5797',
+  overlay: 'rgba(23, 20, 15, 0.45)',
 };
 
 const dark: Palette = {
-  bg: '#0B0D11',
-  surface: '#14171D',
-  surfaceAlt: '#1B1F27',
-  surfaceRaised: '#1F242D',
-  border: '#262B35',
-  borderStrong: '#39404D',
-  text: '#EDF0F5',
-  textMuted: '#A8B1C0',
-  textFaint: '#8590A0',
-  accent: '#60A5FA',
-  // White on this blue is 2.5:1. Dark ink is 7.4:1.
-  onAccent: '#0B1220',
-  accentMuted: '#1E2B44',
-  success: '#4ADE80',
-  warning: '#FBBF24',
-  danger: '#FB7185',
-  info: '#22D3EE',
-  overlay: 'rgba(0, 0, 0, 0.6)',
+  bg: '#0F0E0C',
+  surface: '#181715',
+  surfaceAlt: '#211F1C',
+  surfaceRaised: '#282622',
+  border: '#2E2C28',
+  borderStrong: '#45423C',
+  text: '#F3EFE8',
+  textMuted: '#C4BEB3',
+  textFaint: '#A39D91',
+  accent: '#FF7A45',
+  onAccent: '#17140F',
+  accentMuted: '#3A1D10',
+  brand: '#FF5B1F',
+  onBrand: '#17140F',
+  success: '#56D68A',
+  warning: '#F2C14E',
+  danger: '#FF6F86',
+  info: '#7DB4FF',
+  overlay: 'rgba(0, 0, 0, 0.62)',
 };
 
 export const palettes = { light, dark } as const;
@@ -112,14 +132,16 @@ export function tint(color: string, alpha: number): string {
  * than set text, so they are tuned for separation from one another.
  */
 export const SPAN_COLORS: Record<SpanType, { light: string; dark: string }> = {
-  llm_call: { light: '#2563EB', dark: '#60A5FA' },
-  tool_call: { light: '#7C3AED', dark: '#A78BFA' },
-  validation: { light: '#0E7490', dark: '#22D3EE' },
-  retry: { light: '#B45309', dark: '#FBBF24' },
-  fallback: { light: '#C2410C', dark: '#FB923C' },
-  chaos: { light: '#BE123C', dark: '#FB7185' },
-  error: { light: '#9F1239', dark: '#F43F5E' },
-  judge: { light: '#15803D', dark: '#4ADE80' },
+  llm_call: { light: '#2F6FCF', dark: '#7DB4FF' },
+  tool_call: { light: '#6D3FD0', dark: '#B095FF' },
+  validation: { light: '#0F7480', dark: '#3CCFD9' },
+  retry: { light: '#A86A00', dark: '#F2C14E' },
+  // Magenta, not orange: orange belongs to the brand and must not be mistaken
+  // for a span type on the timeline.
+  fallback: { light: '#B0358F', dark: '#F07CCF' },
+  chaos: { light: '#C8263F', dark: '#FF6F86' },
+  error: { light: '#8E0F2E', dark: '#FF4D6A' },
+  judge: { light: '#1D7A42', dark: '#56D68A' },
 };
 
 export const SPAN_LABELS: Record<SpanType, string> = {
@@ -209,31 +231,43 @@ export const radius = {
 /** Smallest comfortable touch target (pt / dp). */
 export const HIT_TARGET = 44;
 
+/** Font family names, registered in app/_layout.tsx with `useFonts`. */
+export const fonts = {
+  display: 'PlexSans-Bold',
+  heading: 'PlexSans-SemiBold',
+  mono: 'PlexMono-Regular',
+  monoMedium: 'PlexMono-Medium',
+  monoBold: 'PlexMono-SemiBold',
+} as const;
+
+// Custom faces carry their own weight. Pairing one with `fontWeight` makes
+// Android look for a bold variant of a family it cannot resolve and fall back
+// to the system font, so the families below set no weight.
 export const type = {
-  title: { fontSize: 28, fontWeight: '700' as const, letterSpacing: -0.5 },
-  heading: { fontSize: 17, fontWeight: '600' as const, letterSpacing: -0.2 },
+  title: { fontFamily: fonts.display, fontSize: 28, letterSpacing: -0.6 },
+  heading: { fontFamily: fonts.heading, fontSize: 17, letterSpacing: -0.2 },
   body: { fontSize: 15, fontWeight: '400' as const, lineHeight: 21 },
   label: { fontSize: 14, fontWeight: '600' as const },
   caption: { fontSize: 12.5, fontWeight: '500' as const, lineHeight: 17 },
-  /** Small-caps style label above a group of controls or a figure. */
+  /** Instrument label: small mono caps above a group of controls or a figure. */
   overline: {
-    fontSize: 11.5,
-    fontWeight: '600' as const,
+    fontFamily: fonts.monoMedium,
+    fontSize: 11,
+    letterSpacing: 0.9,
+    textTransform: 'uppercase' as const,
+  },
+  /** Status tags (OK, FAILED, FLAKY): mono caps, like a stencilled label. */
+  tag: {
+    fontFamily: fonts.monoMedium,
+    fontSize: 11,
     letterSpacing: 0.6,
     textTransform: 'uppercase' as const,
   },
-  /** Figures: tabular so a column of numbers lines up and does not jitter. */
+  /** Figures: monospaced, so a column of numbers lines up and never jitters. */
   stat: {
+    fontFamily: fonts.monoBold,
     fontSize: 20,
-    fontWeight: '700' as const,
-    letterSpacing: -0.4,
-    fontVariant: ['tabular-nums'] as FontVariant[],
+    letterSpacing: -0.5,
   },
-  // 'monospace' is not a font family on iOS — it silently falls back to the
-  // proportional system font, which defeats the point in a JSON viewer.
-  mono: {
-    fontSize: 12,
-    fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }),
-    lineHeight: 17,
-  },
+  mono: { fontFamily: fonts.mono, fontSize: 12, lineHeight: 17 },
 } as const;

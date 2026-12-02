@@ -242,6 +242,10 @@ Stated plainly rather than left to be discovered. Full detail in [RELIABILITY.md
 - **History is bounded.** The newest 500 runs and 50 suite results are kept on the device; older ones are dropped.
 - **The Maestro flows are not run locally by `npm test`** — they need an emulator, and run in the CI `e2e` job.
 
+## Brand
+
+AgentProbe is styled as a flight recorder for AI agents: recorder orange with ink on top, warm graphite neutrals, IBM Plex Mono for figures and labels. The mark is the app's own span timeline with a probe cursor through it. Its single source is [`assets/brand/mark.mjs`](assets/brand/mark.mjs); `node assets/brand/render.mjs` regenerates every icon size. Colour and type tokens live in [`src/constants/design.ts`](src/constants/design.ts).
+
 ## Tech
 
 Expo SDK 57 · React Native 0.86 · React 19.2 · TypeScript 6 (strict) · Expo Router · Zustand · Zod · expo-sqlite · react-native-svg · Vitest · Maestro · Hono

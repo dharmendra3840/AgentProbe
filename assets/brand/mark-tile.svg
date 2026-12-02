@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024"><rect width="1024" height="1024" rx="232" fill="#FF5B1F"/>
+    <mask id="cut2y0kgd" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+         <rect width="1024" height="1024" fill="#fff"/>
+         <rect x="576" y="0" width="80" height="1024" fill="#000"/>
+         <circle cx="616" cy="244" r="72" fill="#000"/>
+       </mask>
+    <g mask="url(#cut2y0kgd)"><rect x="236" y="318" width="240" height="108" rx="54" fill="#16130F"/><rect x="356" y="486" width="396" height="108" rx="54" fill="#16130F"/><rect x="520" y="654" width="268" height="108" rx="54" fill="#16130F"/></g>
+    <rect x="598" y="244" width="36" height="574" rx="18" fill="#FFF3E6"/>
+    <circle cx="616" cy="244" r="50" fill="#FFF3E6"/></svg>

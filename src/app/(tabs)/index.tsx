@@ -21,6 +21,7 @@ import {
   View,
 } from 'react-native';
 
+import { BrandLockup } from '@/components/brand-mark';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { SpanDetailSheet } from '@/components/span-detail';
 import { SpanTimeline } from '@/components/span-timeline';
@@ -144,6 +145,9 @@ function AgentScreen() {
       style={{ flex: 1, backgroundColor: theme.bg }}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Screen>
+        <View style={{ marginBottom: space.md }}>
+          <BrandLockup />
+        </View>
         <ScreenHeader
           title="Agent"
           sub="Run an agent, then watch what it actually did."

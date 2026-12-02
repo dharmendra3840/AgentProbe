@@ -19,15 +19,21 @@
  * lazily inside each screen instead.
  */
 
+import { IBMPlexMono_400Regular } from '@expo-google-fonts/ibm-plex-mono/400Regular';
+import { IBMPlexMono_500Medium } from '@expo-google-fonts/ibm-plex-mono/500Medium';
+import { IBMPlexMono_600SemiBold } from '@expo-google-fonts/ibm-plex-mono/600SemiBold';
+import { IBMPlexSans_600SemiBold } from '@expo-google-fonts/ibm-plex-sans/600SemiBold';
+import { IBMPlexSans_700Bold } from '@expo-google-fonts/ibm-plex-sans/700Bold';
+import { useFonts } from 'expo-font';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useColorScheme } from 'react-native';
 
 import { installGlobalErrorHandlers } from '@/components/error-boundary';
 import { ToastHost } from '@/components/ui/feedback';
-import { palettes } from '@/constants/design';
+import { fonts, palettes } from '@/constants/design';
 import { hydrateCrashLog } from '@/runtime/crash-log';
 import { useRuns, watchConnectivity } from '@/state/runs';
 import { useSettings } from '@/state/settings';
@@ -38,6 +44,18 @@ export default function RootLayout() {
   const scheme = useColorScheme() === 'dark' ? 'dark' : 'light';
   const theme = palettes[scheme];
   const hydrate = useSettings((state) => state.hydrate);
+  const [booted, setBooted] = useState(false);
+
+  // Five local font files, read from the bundle, not the network. A load
+  // error is not fatal: text falls back to the system face.
+  const [fontsLoaded, fontError] = useFonts({
+    [fonts.display]: IBMPlexSans_700Bold,
+    [fonts.heading]: IBMPlexSans_600SemiBold,
+    [fonts.mono]: IBMPlexMono_400Regular,
+    [fonts.monoMedium]: IBMPlexMono_500Medium,
+    [fonts.monoBold]: IBMPlexMono_600SemiBold,
+  });
+  const fontsReady = fontsLoaded || Boolean(fontError);
 
   useEffect(() => {
     installGlobalErrorHandlers();
@@ -56,7 +74,7 @@ export default function RootLayout() {
         // failures; boot only has to get out of the way.
         console.warn('[boot] local store unavailable', err);
       } finally {
-        await SplashScreen.hideAsync().catch(() => {});
+        setBooted(true);
       }
 
       if (cancelled) return;
@@ -71,7 +89,15 @@ export default function RootLayout() {
     };
   }, [hydrate]);
 
+  // The splash stays up until both settings and fonts are in, so the first
+  // frame is already in the right face rather than flashing the system one.
+  useEffect(() => {
+    if (booted && fontsReady) void SplashScreen.hideAsync().catch(() => {});
+  }, [booted, fontsReady]);
+
   const navigationTheme = scheme === 'dark' ? DarkTheme : DefaultTheme;
+
+  if (!fontsReady) return null;
 
   return (
     <ThemeProvider
@@ -91,7 +117,7 @@ export default function RootLayout() {
         screenOptions={{
           headerStyle: { backgroundColor: theme.surface },
           headerTintColor: theme.accent,
-          headerTitleStyle: { color: theme.text },
+          headerTitleStyle: { color: theme.text, fontFamily: fonts.heading },
           headerShadowVisible: false,
           headerBackButtonDisplayMode: 'minimal',
           contentStyle: { backgroundColor: theme.bg },

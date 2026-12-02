@@ -279,7 +279,7 @@ export function Badge({
       {icon ? <Ionicons name={icon} size={12} color={color} /> : null}
       <Text
         maxFontSizeMultiplier={DENSE_FONT_SCALE}
-        style={[type.caption, { color, fontWeight: '600', letterSpacing: 0.2 }]}
+        style={[type.tag, { color }]}
         numberOfLines={1}>
         {label}
       </Text>
@@ -424,8 +424,15 @@ export function Button({
   accessibilityHint?: string;
 }) {
   const theme = useTheme();
-  const colors = buttonColors(variant, theme);
   const isDisabled = Boolean(disabled || loading);
+  // Unavailable (not merely busy) primary buttons go neutral. Fading the
+  // orange instead gives salmon on paper and mud on graphite, which reads as
+  // a rendering fault rather than "not yet".
+  const inactive = Boolean(disabled) && !loading;
+  const colors =
+    variant === 'primary' && inactive
+      ? { bg: theme.surfaceAlt, border: theme.border, text: theme.textFaint }
+      : buttonColors(variant, theme);
   const compact = size === 'sm';
 
   return (
@@ -452,7 +459,15 @@ export function Button({
           justifyContent: 'center',
           flexDirection: 'row',
           gap: space.sm,
-          opacity: isDisabled ? 0.45 : pressed ? 0.8 : 1,
+          opacity: inactive
+            ? variant === 'primary'
+              ? 1
+              : 0.45
+            : loading
+              ? 0.8
+              : pressed
+                ? 0.8
+                : 1,
           overflow: 'hidden',
         },
         style,
@@ -472,7 +487,8 @@ export function Button({
 function buttonColors(variant: ButtonVariant, theme: Palette) {
   switch (variant) {
     case 'primary':
-      return { bg: theme.accent, border: theme.accent, text: theme.onAccent };
+      // Recorder orange with ink on top — the one place the brand colour fills.
+      return { bg: theme.brand, border: theme.brand, text: theme.onBrand };
     case 'danger':
       return { bg: 'transparent', border: tint(theme.danger, 0.6), text: theme.danger };
     case 'ghost':

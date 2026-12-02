@@ -14,6 +14,9 @@ import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Text, TextInput, View } from 'react-native';
 
+import Constants from 'expo-constants';
+
+import { BrandMark } from '@/components/brand-mark';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { confirm, toast } from '@/components/ui/feedback';
 import {
@@ -414,6 +417,19 @@ function SettingsScreen() {
           onPress={() => void resetAll()}
           style={{ marginTop: space.xl }}
         />
+
+        <View
+          accessible
+          accessibilityLabel={`AgentProbe version ${Constants.expoConfig?.version ?? ''}. The flight recorder for AI agents.`}
+          style={{ alignItems: 'center', gap: space.sm, marginTop: space.xl }}>
+          <BrandMark size={44} />
+          <Text style={[type.overline, { color: theme.text }]}>
+            AgentProbe {Constants.expoConfig?.version ?? ''}
+          </Text>
+          <Text style={[type.caption, { color: theme.textMuted, textAlign: 'center' }]}>
+            The flight recorder for AI agents.
+          </Text>
+        </View>
       </Screen>
     </KeyboardAvoidingView>
   );

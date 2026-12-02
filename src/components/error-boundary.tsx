@@ -88,10 +88,10 @@ export class ErrorBoundary extends Component<Props, State> {
               alignItems: 'center',
               justifyContent: 'center',
               borderRadius: radius.md,
-              backgroundColor: theme.accent,
+              backgroundColor: theme.brand,
               opacity: pressed ? 0.8 : 1,
             })}>
-            <Text style={[type.label, { color: theme.onAccent }]}>Try again</Text>
+            <Text style={[type.label, { color: theme.onBrand }]}>Try again</Text>
           </Pressable>
         </View>
 
