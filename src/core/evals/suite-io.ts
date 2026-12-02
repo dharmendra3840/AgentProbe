@@ -43,6 +43,22 @@ const text = (label: string, max = 2_000) =>
     .max(max, `${label} is longer than ${max} characters`)
     .refine((value) => value.trim().length > 0, `${label} is empty`);
 
+/**
+ * A number field as the editor fills it: empty means "not entered" and a
+ * typo arrives as NaN. Both get a sentence a person can act on, not zod's
+ * "expected number, received undefined".
+ */
+const number = () =>
+  z.number({
+    error: (issue) => (issue.input === undefined ? 'Enter a number' : 'Must be a number'),
+  });
+
+/** The value a jsonPath assertion compares against; blank means not filled in. */
+const expectedValue = z.unknown().refine(
+  (value) => value !== undefined && !(typeof value === 'string' && value.trim() === ''),
+  'Enter the expected value, e.g. 444 or "Delhi"',
+);
+
 const assertionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('contains'), value: text('Text'), caseSensitive: z.boolean().optional() }),
   z.object({ type: z.literal('notContains'), value: text('Text'), caseSensitive: z.boolean().optional() }),
@@ -57,21 +73,21 @@ const assertionSchema = z.discriminatedUnion('type', [
     type: z.literal('toolCallOrder'),
     names: z.array(z.enum(TOOL_NAMES as [string, ...string[]])).min(2, 'Pick at least two tools to order').max(10),
   }),
-  z.object({ type: z.literal('maxLatencyMs'), value: z.number().positive('Must be above 0').max(600_000) }),
-  z.object({ type: z.literal('maxCostUsd'), value: z.number().positive('Must be above 0').max(100) }),
-  z.object({ type: z.literal('maxIterations'), value: z.number().int('Must be a whole number').min(1).max(50) }),
+  z.object({ type: z.literal('maxLatencyMs'), value: number().positive('Must be above 0').max(600_000, 'At most 600000 ms') }),
+  z.object({ type: z.literal('maxCostUsd'), value: number().positive('Must be above 0').max(100, 'At most $100') }),
+  z.object({ type: z.literal('maxIterations'), value: number().int('Must be a whole number').min(1, 'At least 1').max(50, 'At most 50') }),
   z.object({ type: z.literal('statusIs'), value: z.enum(RUN_STATUSES as [RunStatus, ...RunStatus[]]) }),
   z.object({ type: z.literal('stopReasonIs'), value: z.enum(STOP_REASONS as [StopReason, ...StopReason[]]) }),
   z.object({ type: z.literal('errorTaxonomyIs'), value: z.enum(ERROR_CLASSES as [string, ...string[]]) }),
   z.object({
     type: z.literal('jsonPath'),
     path: text('Path').regex(/^\$/, 'Path starts with $, e.g. $.result'),
-    expected: z.unknown(),
+    expected: expectedValue,
   }),
   z.object({
     type: z.literal('llmJudge'),
     rubric: text('Rubric'),
-    threshold: z.number().min(0).max(1).optional(),
+    threshold: number().min(0, 'Between 0 and 1').max(1, 'Between 0 and 1').optional(),
   }),
 ]);
 

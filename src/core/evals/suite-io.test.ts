@@ -91,6 +91,30 @@ describe('suite format', () => {
   });
 });
 
+describe('messages a person can act on', () => {
+  it('asks for a number when a number field is cleared or mistyped', () => {
+    expect(assertionProblems({ type: 'maxIterations', value: undefined as unknown as number })).toEqual([
+      'Enter a number',
+    ]);
+    expect(assertionProblems({ type: 'maxCostUsd', value: Number('abc') })).toEqual(['Must be a number']);
+    expect(assertionProblems({ type: 'maxIterations', value: 2.5 })).toEqual(['Must be a whole number']);
+    expect(assertionProblems({ type: 'llmJudge', rubric: 'x', threshold: 3 })).toEqual(['Between 0 and 1']);
+  });
+
+  it('requires an expected value for a tool-result check', () => {
+    // An empty expectation used to save, then fail every run with a
+    // confusing "expected \"\", got 360".
+    for (const expected of ['', '   ', undefined]) {
+      expect(assertionProblems({ type: 'jsonPath', path: '$.result', expected })).toEqual([
+        'Enter the expected value, e.g. 444 or "Delhi"',
+      ]);
+    }
+    for (const expected of [0, false, null, 'Delhi', [1, 2], { a: 1 }]) {
+      expect(assertionProblems({ type: 'jsonPath', path: '$.result', expected })).toEqual([]);
+    }
+  });
+});
+
 describe('editor helpers', () => {
   it('continues the suite’s own numbering for new cases', () => {
     expect(nextCaseId(GOLDEN_SUITE)).toBe('EC-21');
