@@ -16,6 +16,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Share, Text, View } from 'react-native';
 
+import { BreakerPanel } from '@/components/breaker-panel';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { SpanDetailSheet } from '@/components/span-detail';
 import { SpanTimeline } from '@/components/span-timeline';
@@ -45,6 +46,7 @@ import {
 import { findProfile } from '@/core/chaos/engine';
 import { formatDuration, formatUsdDelta, formatWhen, plural } from '@/core/format';
 import { formatUsd } from '@/core/pricing';
+import { summarizeBreakers } from '@/core/reliability/breaker-summary';
 import { ERROR_LABELS } from '@/core/taxonomy';
 import { serializeRun } from '@/core/trace-io';
 import type { Run, Span, SpanType } from '@/core/types';
@@ -180,6 +182,8 @@ function TraceScreen() {
 
   const chaosProfile = findProfile(run.chaosProfileId);
   const toolCalls = run.spans.filter((span) => span.type === 'tool_call').length;
+  const breakers = summarizeBreakers(run.spans);
+  const openBreakers = breakers.filter((entry) => entry.state !== 'CLOSED').length;
 
   return (
     <Screen inset="stack">
@@ -255,6 +259,20 @@ function TraceScreen() {
       <Text style={[type.caption, { color: theme.textFaint, marginTop: space.sm }]}>
         Tap a row for the raw request and response.
       </Text>
+
+      {breakers.length > 0 ? (
+        <>
+          <SectionHeader
+            caption={openBreakers > 0 ? `${openBreakers} open at the end` : 'all closed at the end'}>
+            Circuit breakers
+          </SectionHeader>
+          <BreakerPanel breakers={breakers} />
+          <Text style={[type.caption, { color: theme.textFaint, marginTop: space.sm }]}>
+            Three failures in a row open a tool’s breaker; while open, calls fail at once instead
+            of waiting on a dead tool. After 30s one probe call decides whether it closes.
+          </Text>
+        </>
+      ) : null}
 
       {errors.length > 0 ? (
         <>

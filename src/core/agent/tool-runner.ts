@@ -14,11 +14,20 @@
 import { z } from 'zod';
 
 import { ChaosEngine } from '../chaos/engine';
-import { BreakerRegistry, CircuitOpenError } from '../reliability/circuit-breaker';
+import {
+  BreakerRegistry,
+  CircuitOpenError,
+  type CircuitBreaker,
+} from '../reliability/circuit-breaker';
 import { withTimeout } from '../reliability/timeout';
 import { AgentError, isCancellation, toAgentError } from '../taxonomy';
 import type { Tracer } from '../tracer';
-import type { ToolResultBlock, ToolUseBlock } from '../types';
+import type {
+  BreakerMark,
+  BreakerState,
+  ToolResultBlock,
+  ToolUseBlock,
+} from '../types';
 import type { ToolContext, ToolDefinition } from './tools';
 
 export interface ExecuteToolParams {
@@ -128,12 +137,15 @@ export async function executeToolCall(
   const breaker = breakers.get(tool.name);
   if (!breaker.canExecute()) {
     const err = new CircuitOpenError(tool.name, breaker.cooldownRemainingMs());
-    span.end({ error: err });
+    span.end({ error: err, breaker: markBreaker(breaker, 'OPEN', true) });
     return errorResult(block, err.message);
   }
+  // The state just before this call is counted. Not the state at its start:
+  // a parallel call can open the breaker while this one is still running.
+  const seen = { state: breaker.snapshot().state };
 
   try {
-    const execution = await breaker.execute(() =>
+    const execution = await countedByBreaker(breaker, seen, () =>
       withTimeout(
         async (signal) => {
           if (chaos.shouldStallTool()) {
@@ -155,11 +167,11 @@ export async function executeToolCall(
     if (chaos.shouldEmptyToolResult()) {
       span.markChaos('empty-tool-result');
       const emptied = JSON.stringify({ data: null });
-      span.end({ status: 'ok', response: emptied });
+      span.end({ status: 'ok', response: emptied, breaker: markBreaker(breaker, seen.state) });
       return { type: 'tool_result', tool_use_id: block.id, content: emptied };
     }
 
-    span.end({ status: 'ok', response: execution.data });
+    span.end({ status: 'ok', response: execution.data, breaker: markBreaker(breaker, seen.state) });
     return {
       type: 'tool_result',
       tool_use_id: block.id,
@@ -171,9 +183,44 @@ export async function executeToolCall(
       throw err;
     }
     const agentError = toAgentError(err);
-    span.end({ error: agentError });
+    span.end({ error: agentError, breaker: markBreaker(breaker, seen.state) });
     return errorResult(block, `${agentError.taxonomy}: ${agentError.message}`);
   }
+}
+
+/**
+ * Like `breaker.execute`, minus counting a cancellation as a failure: the
+ * person pressing Stop says nothing about the tool, and with breakers shared
+ * across runs, three Stops would otherwise open a healthy tool's breaker.
+ */
+async function countedByBreaker<T>(
+  breaker: CircuitBreaker,
+  seen: { state: BreakerState },
+  fn: () => Promise<T>,
+): Promise<T> {
+  try {
+    const result = await fn();
+    seen.state = breaker.snapshot().state;
+    breaker.recordSuccess();
+    return result;
+  } catch (err) {
+    seen.state = breaker.snapshot().state;
+    if (!isCancellation(err)) breaker.recordFailure();
+    throw err;
+  }
+}
+
+/**
+ * The breaker as this call left it, with what this call changed. `before` is
+ * the state just before the call was counted; `blocked` means it never ran.
+ */
+function markBreaker(breaker: CircuitBreaker, before: BreakerState, blocked = false): BreakerMark {
+  const { state, consecutiveFailures } = breaker.snapshot();
+  const mark: BreakerMark = { state, failures: consecutiveFailures };
+  if (blocked) mark.event = 'blocked';
+  else if (before !== 'OPEN' && state === 'OPEN') mark.event = 'tripped';
+  else if (before !== 'CLOSED' && state === 'CLOSED') mark.event = 'recovered';
+  return mark;
 }
 
 /**

@@ -24,6 +24,7 @@ import {
 import { BrandLockup } from '@/components/brand-mark';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { SpanDetailSheet } from '@/components/span-detail';
+import { CurrentBreakers } from '@/components/breaker-panel';
 import { SpanTimeline } from '@/components/span-timeline';
 import {
   Badge,
@@ -113,6 +114,8 @@ function AgentScreen() {
     refreshQueue,
     discardQueued,
     clearLive,
+    breakers,
+    resetBreakers,
   } = useRuns();
   const { useMockModel, model, hydrated } = useSettings();
 
@@ -135,6 +138,10 @@ function AgentScreen() {
   const elapsedMs = useElapsedMs(liveRun, isRunning);
   const canRun = hydrated && !isRunning && input.trim().length > 0;
   const toolCalls = liveRun?.spans.filter((span) => span.type === 'tool_call').length ?? 0;
+  // Shown only once a breaker has something to say; healthy ones are noise here.
+  const breakersToShow = breakers.some((entry) => entry.state !== 'CLOSED' || entry.consecutiveFailures > 0)
+    ? breakers
+    : null;
 
   // Committed turns first, then whatever the model is saying right now.
   const answer = [liveRun?.output, streamingText].filter(Boolean).join('\n\n');
@@ -379,6 +386,13 @@ function AgentScreen() {
                   style={[type.caption, { color: theme.textFaint, marginTop: space.sm }]}>
                   Tap a row for the raw request and response.
                 </Text>
+
+                {breakersToShow ? (
+                  <>
+                    <SectionHeader caption="shared by every run">Circuit breakers</SectionHeader>
+                    <CurrentBreakers breakers={breakersToShow} onReset={resetBreakers} />
+                  </>
+                ) : null}
 
                 <CacheHint run={liveRun} />
 

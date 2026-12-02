@@ -43,6 +43,12 @@ export interface RunAgentParams {
   /** Defaults to the built-in set filtered by `config.toolNames`. */
   tools?: ToolDefinition[];
   chaos?: ChaosEngine;
+  /**
+   * Per-tool breakers. The app passes one registry for every Agent run, so a
+   * tool that keeps failing stays open for its cooldown across runs. Left out
+   * (the eval harness), each run gets fresh breakers and cases stay independent.
+   */
+  breakers?: BreakerRegistry;
   runId?: string;
   signal?: AbortSignal;
   /** Fires on every tracer mutation — drives the live timeline. */
@@ -83,7 +89,7 @@ export async function runAgent(params: RunAgentParams): Promise<Run> {
 
   const deadline = new Deadline(config.maxRunMs, params.now);
   const budget = new BudgetGuard(config.maxCostUsd);
-  const breakers = new BreakerRegistry();
+  const breakers = params.breakers ?? new BreakerRegistry();
 
   const messages: Message[] = [{ role: 'user', content: input }];
   const outputParts: string[] = [];

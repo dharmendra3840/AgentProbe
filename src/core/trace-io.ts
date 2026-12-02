@@ -57,6 +57,13 @@ const spanSchema = z.object({
   usage: usageSchema.optional(),
   costUsd: z.number().optional(),
   chaosInjected: z.string().nullable().optional(),
+  breaker: z
+    .object({
+      state: z.enum(['CLOSED', 'OPEN', 'HALF_OPEN']),
+      failures: z.number().int().min(0),
+      event: z.enum(['tripped', 'blocked', 'recovered']).optional(),
+    })
+    .optional(),
   request: z.unknown().optional(),
   response: z.unknown().optional(),
   error: z

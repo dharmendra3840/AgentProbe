@@ -164,6 +164,9 @@ describe('executeToolCall', () => {
     expect(tracer.snapshot().spans.find((span) => span.type === 'tool_call')?.status).toBe(
       'aborted',
     );
+    // Pressing Stop says nothing about the tool: it must not count toward
+    // opening its breaker, which is shared across runs.
+    expect(params.breakers.get('calculate').snapshot().consecutiveFailures).toBe(0);
   });
 
   it('fails fast once the breaker for that tool is open', async () => {
@@ -177,6 +180,65 @@ describe('executeToolCall', () => {
 
     expect(result.is_error).toBe(true);
     expect(result.content).toMatch(/circuit open/i);
+  });
+
+  it('stamps the breaker on every call: counting, tripped, blocked, recovered', async () => {
+    let now = 1_000;
+    const { params, tracer } = harness();
+    const breakers = new BreakerRegistry({ failureThreshold: 3, cooldownMs: 30_000, now: () => now });
+    let failing = true;
+    const flaky = {
+      ...BUILT_IN_TOOLS[3],
+      name: 'calculate',
+      execute: async () => {
+        if (failing) throw new Error('upstream down');
+        return { data: { result: 2 }, content: '{"result":2}' };
+      },
+    };
+    const run = (id: string) =>
+      executeToolCall({
+        ...params,
+        breakers,
+        tools: new Map([['calculate', flaky]]),
+        block: call('calculate', { expression: '1+1' }, id),
+      });
+
+    for (let i = 1; i <= 4; i++) await run(`tu_${i}`); // 3 failures trip it; the 4th is blocked
+    now += 30_000; // cooldown over: the next call is the probe
+    failing = false;
+    await run('tu_5');
+
+    const marks = tracer
+      .snapshot()
+      .spans.filter((span) => span.type === 'tool_call')
+      .map((span) => span.breaker);
+    expect(marks).toEqual([
+      { state: 'CLOSED', failures: 1 },
+      { state: 'CLOSED', failures: 2 },
+      { state: 'OPEN', failures: 3, event: 'tripped' },
+      { state: 'OPEN', failures: 3, event: 'blocked' },
+      { state: 'CLOSED', failures: 0, event: 'recovered' },
+    ]);
+  });
+
+  it('marks only the parallel call that opened the breaker as tripping it', async () => {
+    const { params, tracer } = harness();
+    const breakers = new BreakerRegistry();
+    for (let i = 0; i < 2; i++) breakers.get('calculate').recordFailure();
+    const slowFail = (ms: number) => ({
+      ...BUILT_IN_TOOLS[3],
+      name: 'calculate',
+      execute: () => new Promise<never>((_, reject) => setTimeout(() => reject(new Error('down')), ms)),
+    });
+    await Promise.all([
+      executeToolCall({ ...params, breakers, tools: new Map([['calculate', slowFail(5)]]), block: call('calculate', { expression: '1' }, 'a') }),
+      executeToolCall({ ...params, breakers, tools: new Map([['calculate', slowFail(25)]]), block: call('calculate', { expression: '2' }, 'b') }),
+    ]);
+    const events = tracer
+      .snapshot()
+      .spans.filter((span) => span.type === 'tool_call')
+      .map((span) => span.breaker?.event ?? 'none');
+    expect(events).toEqual(['tripped', 'none']);
   });
 
   it('stamps the chaos injector that corrupted the arguments', async () => {

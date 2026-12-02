@@ -7,11 +7,13 @@ import {
 } from '../../../server/mock/fixtures';
 import { createMockStreamer } from '../../../server/mock/streamer';
 import { ChaosEngine, findProfile } from '../chaos/engine';
+import { BreakerRegistry } from '../reliability/circuit-breaker';
 import { IdempotencyStore } from '../reliability/idempotency';
 import { AgentError } from '../taxonomy';
 import type { AgentConfig, ModelTurn, Run } from '../types';
 import { DEFAULT_AGENT } from './config';
 import { runAgent } from './loop';
+import { BUILT_IN_TOOLS } from './tools';
 import { HttpModelTransport, type ModelTransport } from './transport';
 import { emptyUsage } from '../pricing';
 
@@ -351,5 +353,61 @@ describe('runAgent — chaos', () => {
 
     expect(run.status).toBe('ok');
     expect(run.output).toContain('36');
+  });
+});
+
+describe('circuit breakers across runs', () => {
+  it('keeps a failing tool open across runs that share a registry, and stamps the trace', async () => {
+    const broken = BUILT_IN_TOOLS.map((tool) =>
+      tool.name === 'calculate'
+        ? { ...tool, execute: async () => Promise.reject(new Error('calculator offline')) }
+        : tool,
+    );
+    const breakers = new BreakerRegistry();
+    const runOnce = () =>
+      runAgent({
+        config: config(),
+        input: 'What is 100 / 4?',
+        transport: mockTransport(),
+        toolContext: context(),
+        tools: broken,
+        breakers,
+        sleep: async () => {},
+      });
+
+    const marks = [];
+    for (let i = 0; i < 4; i++) {
+      const run = await runOnce();
+      marks.push(run.spans.find((span) => span.type === 'tool_call')?.breaker);
+    }
+    expect(marks.map((mark) => mark?.event ?? mark?.state)).toEqual([
+      'CLOSED',
+      'CLOSED',
+      'tripped',
+      'blocked',
+    ]);
+    expect(breakers.get('calculate').snapshot().state).toBe('OPEN');
+  });
+
+  it('gives each run fresh breakers when none are passed (eval cases stay independent)', async () => {
+    const broken = BUILT_IN_TOOLS.map((tool) =>
+      tool.name === 'calculate'
+        ? { ...tool, execute: async () => Promise.reject(new Error('calculator offline')) }
+        : tool,
+    );
+    for (let i = 0; i < 4; i++) {
+      const run = await runAgent({
+        config: config(),
+        input: 'What is 100 / 4?',
+        transport: mockTransport(),
+        toolContext: context(),
+        tools: broken,
+        sleep: async () => {},
+      });
+      expect(run.spans.find((span) => span.type === 'tool_call')?.breaker).toEqual({
+        state: 'CLOSED',
+        failures: 1,
+      });
+    }
   });
 });

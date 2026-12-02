@@ -109,7 +109,8 @@ const TimelineRow = memo(function TimelineRow({
       accessibilityLabel={
         `${SPAN_LABELS[span.type]}: ${span.name}, ${isOpen ? 'running' : duration}, ${span.status}` +
         (span.attempt > 1 ? `, attempt ${span.attempt}` : '') +
-        (span.chaosInjected ? `, chaos injected: ${span.chaosInjected}` : '')
+        (span.chaosInjected ? `, chaos injected: ${span.chaosInjected}` : '') +
+        (span.breaker?.event ? `, circuit breaker ${span.breaker.event}` : '')
       }
       accessibilityHint="Opens the raw request and response"
       accessibilityState={{ selected }}

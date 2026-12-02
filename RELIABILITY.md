@@ -81,7 +81,11 @@ Also asserted: `retry-after` clamping at 86,400s → `maxDelayMs`, and that non-
 
 Breakers are per tool name, so one sick tool cannot disable the others.
 
-**Evidence.** 13 tests in `circuit-breaker.test.ts` covering every transition, plus registry isolation. The breaker converts a slow repeated failure into a fast explicit one — the difference between an agent that reports "weather is unavailable" and an agent that hangs.
+**Shared across runs, not across eval cases.** The Agent tab keeps one registry for the whole session. A per-run breaker could never matter: a model rarely calls a failing tool three times in one run, and a 30s cooldown outlasts most runs. Eval cases each get fresh breakers, so one case's failures cannot fail the next. A cancelled call is not counted (pressing Stop says nothing about the tool), and a parallel call that fails after the breaker already opened does not restart the cooldown.
+
+**Visible.** Every tool_call span carries the breaker state it left behind, plus the event when there was one: *tripped*, *blocked* (refused without running) or *recovered*. The trace screen summarises each tool's breaker for that run. The Agent screen shows the live breakers with a cooldown countdown and a Reset button once any has failures. To see one open, choose Chaos → Custom → Tool timeout 100% and run "Compare cities" two or three times. The next run fails in about 0s instead of waiting 10s for the timeout.
+
+**Evidence.** 14 tests in `circuit-breaker.test.ts` covering every transition, plus registry isolation. Trace stamping and cross-run sharing are covered in `tool-runner.test.ts`, `loop.test.ts` and `breaker-summary.test.ts`. The breaker converts a slow repeated failure into a fast explicit one — the difference between an agent that reports "weather is unavailable" and an agent that hangs.
 
 ---
 

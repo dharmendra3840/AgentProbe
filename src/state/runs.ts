@@ -13,6 +13,7 @@ import * as Network from 'expo-network';
 import { create } from 'zustand';
 
 import { runAgent } from '@/core/agent/loop';
+import { BreakerRegistry, type BreakerSnapshot } from '@/core/reliability/circuit-breaker';
 import { ChaosEngine, findProfile } from '@/core/chaos/engine';
 import { newRunId } from '@/core/ids';
 import type { Run, RunStatus } from '@/core/types';
@@ -54,6 +55,8 @@ export interface RunsState {
   lastError: string | null;
   /** Traces pasted in from elsewhere this session. Never written to disk. */
   imported: Record<string, Run>;
+  /** The Agent tab's per-tool circuit breakers, as of the last change (FR-3.3). */
+  breakers: BreakerSnapshot[];
 
   startRun: (input: string) => Promise<Run | null>;
   cancel: () => void;
@@ -63,9 +66,18 @@ export interface RunsState {
   discardQueued: (id: string) => Promise<void>;
   addImported: (run: Run) => void;
   clearLive: () => void;
+  /** Closes every breaker, e.g. after fixing whatever made a tool fail. */
+  resetBreakers: () => void;
 }
 
 let abortController: AbortController | null = null;
+
+/**
+ * Shared by every Agent run in this app session. A breaker that only lived for
+ * one run could never matter: the model rarely calls a failing tool three
+ * times in one run, and its 30s cooldown outlasts most runs.
+ */
+const agentBreakers = new BreakerRegistry();
 
 /**
  * Module-level rather than store state on purpose: these guard the gap between
@@ -109,6 +121,7 @@ export const useRuns = create<RunsState>((set, get) => ({
   filter: null,
   lastError: null,
   imported: {},
+  breakers: [],
 
   startRun: async (input: string) => {
     if (starting || get().isRunning || flushing) return null;
@@ -165,6 +178,7 @@ export const useRuns = create<RunsState>((set, get) => ({
           transport: createTransport(settings),
           toolContext: createToolContext(),
           chaos: new ChaosEngine(findProfile(chaosProfileId)),
+          breakers: agentBreakers,
           signal: controller.signal,
           onTextDelta: (text) => {
             pendingText += text;
@@ -180,7 +194,7 @@ export const useRuns = create<RunsState>((set, get) => ({
             );
             if (!modelCallOpen) {
               resetText();
-              set({ liveRun: snapshot, streamingText: '' });
+              set({ liveRun: snapshot, streamingText: '', breakers: agentBreakers.snapshots() });
               return;
             }
             set({ liveRun: snapshot });
@@ -188,7 +202,7 @@ export const useRuns = create<RunsState>((set, get) => ({
         });
 
         resetText();
-        set({ liveRun: run, isRunning: false, streamingText: '' });
+        set({ liveRun: run, isRunning: false, streamingText: '', breakers: agentBreakers.snapshots() });
 
         // Persisting is separate from running: if the write fails, the run
         // still happened and its trace is still on screen. Say so instead of
@@ -272,9 +286,10 @@ export const useRuns = create<RunsState>((set, get) => ({
             transport: createTransport(settings),
             toolContext: createToolContext(),
             chaos: new ChaosEngine(findProfile(entry.chaosProfileId)),
+            breakers: agentBreakers,
             runId: entry.id,
             signal: controller.signal,
-            onUpdate: (snapshot) => set({ liveRun: snapshot }),
+            onUpdate: (snapshot) => set({ liveRun: snapshot, breakers: agentBreakers.snapshots() }),
           });
           set({ liveRun: run, isRunning: false });
           await saveRun(run);
@@ -309,6 +324,11 @@ export const useRuns = create<RunsState>((set, get) => ({
   addImported: (run) => set({ imported: { ...get().imported, [run.id]: run } }),
 
   clearLive: () => set({ liveRun: null, lastError: null, streamingText: '' }),
+
+  resetBreakers: () => {
+    agentBreakers.resetAll();
+    set({ breakers: agentBreakers.snapshots() });
+  },
 }));
 
 /**

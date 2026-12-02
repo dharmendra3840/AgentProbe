@@ -44,6 +44,16 @@ describe('CircuitBreaker', () => {
     expect(breaker.canExecute()).toBe(false);
   });
 
+  it('does not restart the cooldown when a call started before the trip fails late', () => {
+    const { breaker, advance } = makeBreaker();
+    for (let i = 0; i < 3; i++) breaker.recordFailure();
+    advance(20_000);
+    breaker.recordFailure(); // a parallel call that was already in flight
+    expect(breaker.snapshot().cooldownRemainingMs).toBe(10_000);
+    advance(10_000);
+    expect(breaker.snapshot().state).toBe('HALF_OPEN');
+  });
+
   it('resets the counter on any success, so intermittent failures never trip it', () => {
     const { breaker } = makeBreaker();
     breaker.recordFailure();

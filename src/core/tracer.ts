@@ -18,6 +18,7 @@ import type {
   SpanType,
   StopReason,
   Usage,
+  BreakerMark,
 } from './types';
 
 export interface StartSpanOptions {
@@ -37,6 +38,7 @@ export interface EndSpanOptions {
   model?: ModelId;
   error?: unknown;
   chaosInjected?: string | null;
+  breaker?: BreakerMark;
 }
 
 export interface SpanHandle {
@@ -136,6 +138,7 @@ export class Tracer {
     if (options.chaosInjected !== undefined) {
       span.chaosInjected = options.chaosInjected;
     }
+    if (options.breaker) span.breaker = options.breaker;
 
     if (options.error) {
       const agentError = toAgentError(options.error);

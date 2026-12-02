@@ -41,6 +41,25 @@ export type SpanType =
 
 export type SpanStatus = 'running' | 'ok' | 'error' | 'aborted';
 
+/** Circuit breaker states (FR-3.3). */
+export type BreakerState = 'CLOSED' | 'OPEN' | 'HALF_OPEN';
+
+/**
+ * What the tool's breaker did on this call:
+ * - tripped: this failure opened it (three in a row, or a failed probe)
+ * - blocked: it was open, so the tool was never called
+ * - recovered: this call was the probe after a cooldown, and it succeeded
+ */
+export type BreakerEvent = 'tripped' | 'blocked' | 'recovered';
+
+/** The tool's breaker as this call left it. Stamped on tool_call spans. */
+export interface BreakerMark {
+  state: BreakerState;
+  /** Consecutive failures counted so far (resets on success). */
+  failures: number;
+  event?: BreakerEvent;
+}
+
 /**
  * Fixed failure taxonomy (PRD Appendix B). Every error must land in one of
  * these buckets; an `unknown` rate above 5% means the taxonomy is incomplete
@@ -87,6 +106,8 @@ export interface Span {
   costUsd?: number;
   /** Which chaos injector fired on this span, if any. */
   chaosInjected?: string | null;
+  /** Tool calls only: the per-tool circuit breaker after this call (FR-3.3). */
+  breaker?: BreakerMark;
   request?: unknown;
   response?: unknown;
   error?: SpanError;
