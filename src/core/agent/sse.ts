@@ -271,7 +271,7 @@ export class MessageAccumulator {
       );
     }
     return {
-      model: this.model ?? 'claude-opus-5',
+      model: this.model ?? 'claude-opus-5-5',
       content: this.blocks
         .filter(Boolean)
         .map((entry) => entry.block)

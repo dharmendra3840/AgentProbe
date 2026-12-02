@@ -116,14 +116,14 @@ What separates a healthy long stream from a dead one is the *gap between chunks*
 
 **The failure.** The primary model is overloaded. Retrying it three times just fails three times more slowly.
 
-**The mechanism.** After retries are exhausted, retry the same request on the next model down: `claude-opus-5` → `claude-sonnet-5` → `claude-haiku-4-5`. A `fallback` span records both models and the reason; cost recomputes at the fallback model's rate.
+**The mechanism.** After retries are exhausted, retry the same request on the next model down: `claude-opus-5-5` → `claude-sonnet-5-5` → `claude-haiku-5-5`. A `fallback` span records both models and the reason; cost recomputes at the fallback model's rate.
 
 Two guards:
 
 - **Only infrastructure failures earn a fallback** (`network`, `timeout`, `rate_limit`). A refusal or a schema violation would fail identically on a cheaper model, so spending three models on it is pure waste.
 - **The ladder only ever walks *down*.** If the user selected Haiku, an outage must not silently escalate them onto Opus pricing — a reliability mechanism quietly becoming a billing surprise.
 
-**Each rung gets the request it accepts.** Adaptive thinking and `output_config.effort` exist on Opus 5 and Sonnet 5; Haiku 4.5 rejects both with a 400. One fixed request body would make the last rung — the one that only runs during an outage — fail every time, for a reason unrelated to the outage. `buildRequestBody` leaves both out for Haiku, and drops earlier models' thinking blocks from the history it sends there.
+**Each rung gets the request it accepts.** The current ladder all takes adaptive thinking and `output_config.effort`, but Haiku 4.5 — an earlier default, still accepted — rejects both with a 400. One fixed request body would make the last rung — the one that only runs during an outage — fail every time, for a reason unrelated to the outage. `buildRequestBody` leaves both out for Haiku, and drops earlier models' thinking blocks from the history it sends there.
 
 **Thinking blocks go back intact.** On the models that think, each thinking block arrives with a signature and must be returned unchanged on the next request. The stream accumulator keeps it (`signature_delta`); dropping it would 400 the second turn of every tool loop.
 

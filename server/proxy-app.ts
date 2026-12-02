@@ -1,0 +1,236 @@
+/**
+ * Model proxy as a side-effect-free Hono app (PRD NFR-2).
+ *
+ * The only reason this process exists is that a React Native bundle is
+ * readable. Anything shipped in it — including an API key in a `.env` that
+ * Expo inlines at build time — is published. So the device gets an endpoint,
+ * and the key stays here.
+ *
+ * Because the key is here, this is also the one place that can enforce what
+ * the key is allowed to buy. A modified client, or anyone else on the same
+ * network, must not be able to:
+ *
+ *   - call it at all, when a shared token is configured (`PROXY_TOKEN`);
+ *   - pick a model nobody approved, or ask for a 128K-token completion;
+ *   - add parameters the app never sends — server tools that bill per use,
+ *     a different `system`, a batch of extra requests in one body.
+ *
+ * So the request body is rebuilt from an allowlist instead of forwarded.
+ * Kept free of `serve()` so tests drive it through `app.fetch()`.
+ */
+
+import { Hono } from 'hono';
+
+export const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
+const API_VERSION = '2023-06-01';
+
+export const ALLOWED_MODELS = new Set([
+  'claude-opus-5-5',
+  'claude-sonnet-5-5',
+  'claude-haiku-5-5',
+  // Earlier generation, still served; accepted so an older app build works.
+  'claude-opus-5',
+  'claude-sonnet-5',
+  'claude-haiku-4-5',
+]);
+
+export const MAX_OUTPUT_TOKENS = 16_000;
+/** A conversation the app sends is kilobytes; this is generous headroom. */
+export const MAX_BODY_BYTES = 2_000_000;
+const MAX_TOOLS = 16;
+const MAX_MESSAGES = 200;
+
+/** Top-level fields the app sends. Anything else is dropped, not forwarded. */
+const FORWARDED_FIELDS = [
+  'system',
+  'tools',
+  'thinking',
+  'output_config',
+  'messages',
+] as const;
+
+export interface ProxyOptions {
+  apiKey: string | undefined;
+  /** When set, every model request must present it. */
+  token?: string;
+  /** Injectable for tests. */
+  fetch?: typeof fetch;
+}
+
+function errorBody(type: string, message: string) {
+  return { error: { type, message } };
+}
+
+/** Constant-time comparison, so the token cannot be guessed byte by byte. */
+function sameToken(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function presentedToken(header: string | undefined): string | null {
+  if (!header) return null;
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : null;
+}
+
+/**
+ * Validates and rebuilds a request body. Returns an error message for the
+ * client, or the body to send upstream.
+ */
+export function sanitizeRequest(
+  body: unknown,
+): { ok: true; payload: Record<string, unknown> } | { ok: false; message: string } {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    return { ok: false, message: 'Request body must be a JSON object.' };
+  }
+  const input = body as Record<string, unknown>;
+
+  const model = String(input.model ?? '');
+  if (!ALLOWED_MODELS.has(model)) {
+    return { ok: false, message: `Model "${model}" is not allowed by this proxy.` };
+  }
+
+  if (!Array.isArray(input.messages) || input.messages.length === 0) {
+    return { ok: false, message: '`messages` must be a non-empty array.' };
+  }
+  if (input.messages.length > MAX_MESSAGES) {
+    return { ok: false, message: `At most ${MAX_MESSAGES} messages per request.` };
+  }
+
+  if (input.tools !== undefined) {
+    if (!Array.isArray(input.tools) || input.tools.length > MAX_TOOLS) {
+      return { ok: false, message: `\`tools\` must be an array of at most ${MAX_TOOLS}.` };
+    }
+    // Only the app's own client-side tools. A server tool (web search, code
+    // execution, …) is declared with a `type` and bills per use on this key.
+    for (const tool of input.tools) {
+      const entry = tool as Record<string, unknown> | null;
+      if (
+        !entry ||
+        typeof entry.name !== 'string' ||
+        typeof entry.input_schema !== 'object' ||
+        (entry.type !== undefined && entry.type !== 'custom')
+      ) {
+        return { ok: false, message: 'Only client-side tools with an input_schema are allowed.' };
+      }
+    }
+  }
+
+  const requested = Number(input.max_tokens ?? 4_000);
+  const payload: Record<string, unknown> = {
+    model,
+    stream: true,
+    max_tokens: Math.max(1, Math.min(Number.isFinite(requested) ? requested : 4_000, MAX_OUTPUT_TOKENS)),
+  };
+  for (const field of FORWARDED_FIELDS) {
+    if (input[field] !== undefined) payload[field] = input[field];
+  }
+  return { ok: true, payload };
+}
+
+export function createProxyApp(options: ProxyOptions) {
+  const upstreamFetch = options.fetch ?? fetch;
+  const app = new Hono();
+
+  const authorized = (header: string | undefined) => {
+    if (!options.token) return true;
+    const presented = presentedToken(header);
+    return presented !== null && sameToken(presented, options.token);
+  };
+
+  // Tells the app's "Test" button what is wrong without revealing anything
+  // useful to a stranger: whether a token is needed, and whether theirs works.
+  app.get('/health', (c) =>
+    c.json({
+      ok: true,
+      mode: 'proxy',
+      tokenRequired: Boolean(options.token),
+      authorized: authorized(c.req.header('authorization')),
+      keyConfigured: Boolean(options.apiKey),
+    }),
+  );
+
+  app.post('/v1/agent/stream', async (c) => {
+    if (!authorized(c.req.header('authorization'))) {
+      return c.json(
+        errorBody('authentication_error', 'Missing or wrong proxy token. Set it in the app under Settings.'),
+        401,
+      );
+    }
+
+    if (!options.apiKey) {
+      return c.json(
+        errorBody(
+          'configuration_error',
+          'ANTHROPIC_API_KEY is not set on the proxy. Start the mock server instead: npm run mock:server',
+        ),
+        500,
+      );
+    }
+
+    const declared = Number(c.req.header('content-length') ?? 0);
+    if (declared > MAX_BODY_BYTES) {
+      return c.json(errorBody('invalid_request_error', 'Request body too large.'), 413);
+    }
+
+    let raw: string;
+    let body: unknown;
+    try {
+      raw = await c.req.text();
+      if (raw.length > MAX_BODY_BYTES) {
+        return c.json(errorBody('invalid_request_error', 'Request body too large.'), 413);
+      }
+      body = JSON.parse(raw);
+    } catch {
+      return c.json(errorBody('invalid_request_error', 'Request body is not valid JSON.'), 400);
+    }
+
+    const checked = sanitizeRequest(body);
+    if (!checked.ok) {
+      return c.json(errorBody('invalid_request_error', checked.message), 400);
+    }
+
+    let upstream: Response;
+    try {
+      upstream = await upstreamFetch(ANTHROPIC_URL, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': options.apiKey,
+          'anthropic-version': API_VERSION,
+        },
+        body: JSON.stringify(checked.payload),
+        // Stop billing for a stream the phone has already walked away from.
+        signal: c.req.raw.signal,
+      });
+    } catch (err) {
+      return c.json(errorBody('api_error', `Upstream unreachable: ${String(err)}`), 502);
+    }
+
+    if (!upstream.ok || !upstream.body) {
+      const detail = await upstream.text();
+      // `retry-after` is forwarded deliberately: the client's backoff honours
+      // it, and swallowing it here would turn a polite rate limit into a
+      // stampede.
+      const retryAfter = upstream.headers.get('retry-after');
+      return new Response(detail, {
+        status: upstream.status,
+        headers: retryAfter
+          ? { 'content-type': 'application/json', 'retry-after': retryAfter }
+          : { 'content-type': 'application/json' },
+      });
+    }
+
+    return new Response(upstream.body, {
+      headers: {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache',
+        connection: 'keep-alive',
+      },
+    });
+  });
+
+  return app;
+}

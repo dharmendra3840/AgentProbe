@@ -148,6 +148,8 @@ export class HttpModelTransport implements ModelTransport {
   constructor(
     private readonly baseUrl: string,
     private readonly streamer: HttpStreamer,
+    /** Extra request headers, e.g. the proxy's shared token. */
+    private readonly extraHeaders: Record<string, string> = {},
   ) {}
 
   /**
@@ -197,7 +199,11 @@ export class HttpModelTransport implements ModelTransport {
     try {
       const response = await this.streamer(`${this.baseUrl}/v1/agent/stream`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+        headers: {
+          ...this.extraHeaders,
+          'content-type': 'application/json',
+          accept: 'text/event-stream',
+        },
         body: this.buildBody(request),
         signal: controller.signal,
       });

@@ -31,7 +31,7 @@ export function createMockApp(options: MockOptions = {}) {
   app.post('/v1/agent/stream', async (c) => {
     const body = await c.req.json<{ model?: string; messages?: WireMessage[] }>();
     const messages = body.messages ?? [];
-    const model = body.model ?? 'claude-opus-5';
+    const model = body.model ?? 'claude-opus-5-5';
 
     if (faultRate > 0 && random() < faultRate) {
       return c.json(

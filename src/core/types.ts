@@ -10,7 +10,18 @@
 // Models
 // ---------------------------------------------------------------------------
 
-export type ModelId = 'claude-opus-5' | 'claude-sonnet-5' | 'claude-haiku-4-5';
+/**
+ * The first three are the current generation and the only ones offered in
+ * Settings. The older three stay valid so traces recorded or imported from an
+ * earlier build still price and label correctly.
+ */
+export type ModelId =
+  | 'claude-opus-5-5'
+  | 'claude-sonnet-5-5'
+  | 'claude-haiku-5-5'
+  | 'claude-opus-5'
+  | 'claude-sonnet-5'
+  | 'claude-haiku-4-5';
 
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 

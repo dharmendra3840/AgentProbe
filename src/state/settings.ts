@@ -9,17 +9,23 @@
 import { create } from 'zustand';
 
 import { CHAOS_PROFILES } from '@/core/chaos/engine';
-import { MODEL_RATES } from '@/core/pricing';
+import { CURRENT_MODELS } from '@/core/pricing';
 import type { EffortLevel, ModelId } from '@/core/types';
 import { getSetting, setSetting } from '@/runtime/db';
 
 export const EFFORT_LEVELS: EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max'];
-export const MODEL_IDS = Object.keys(MODEL_RATES) as ModelId[];
+/** Offered in Settings. An older stored id falls back to the default. */
+export const MODEL_IDS: ModelId[] = CURRENT_MODELS;
 export const REPETITION_OPTIONS = [1, 3, 5];
 
 export interface SettingsState {
   /** Where the app sends model traffic. Never contains a key. */
   baseUrl: string;
+  /**
+   * Shared secret the proxy checks (its PROXY_TOKEN). Not the API key: it only
+   * lets this device use the proxy, and can be changed there at any time.
+   */
+  proxyToken: string;
   /** Use the bundled scripted model instead of a live one. */
   useMockModel: boolean;
   model: ModelId;
@@ -39,17 +45,24 @@ export interface SettingsState {
 
 export type PersistedSettings = Pick<
   SettingsState,
-  'baseUrl' | 'useMockModel' | 'model' | 'effort' | 'chaosProfileId' | 'repetitions'
+  | 'baseUrl'
+  | 'proxyToken'
+  | 'useMockModel'
+  | 'model'
+  | 'effort'
+  | 'chaosProfileId'
+  | 'repetitions'
 >;
 
 export const DEFAULT_SETTINGS: PersistedSettings = {
   // localhost works for an emulator; a physical device needs the LAN address of
   // the machine running the proxy. Surfaced in the UI rather than buried here.
   baseUrl: 'http://localhost:8787',
+  proxyToken: '',
   // Mock by default: the app must be fully demonstrable with no key and no
   // network, and a first launch should never silently spend money.
   useMockModel: true,
-  model: 'claude-opus-5',
+  model: 'claude-opus-5-5',
   effort: 'medium',
   chaosProfileId: null,
   repetitions: 3,
@@ -64,6 +77,7 @@ const KEY_PREFIX = 'settings.';
  */
 const VALIDATORS: { [K in keyof PersistedSettings]: (value: unknown) => boolean } = {
   baseUrl: (value) => typeof value === 'string' && /^https?:\/\/\S+$/i.test(value),
+  proxyToken: (value) => typeof value === 'string' && value.length <= 256,
   useMockModel: (value) => typeof value === 'boolean',
   model: (value) => MODEL_IDS.includes(value as ModelId),
   effort: (value) => EFFORT_LEVELS.includes(value as EffortLevel),

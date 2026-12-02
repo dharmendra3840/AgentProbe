@@ -9,6 +9,7 @@
  */
 
 import { DEFAULT_AGENT } from '@/core/agent/config';
+import { CURRENT_MODELS } from '@/core/pricing';
 import { HttpModelTransport, type ModelTransport } from '@/core/agent/transport';
 import type { ToolContext } from '@/core/agent/tools';
 import { IdempotencyStore } from '@/core/reliability/idempotency';
@@ -26,6 +27,7 @@ import { OpenMeteoWeatherProvider } from './weather';
 
 export interface RuntimeSettings {
   baseUrl: string;
+  proxyToken?: string;
   useMockModel: boolean;
   model: ModelId;
   effort: EffortLevel;
@@ -78,15 +80,16 @@ export function createTransport(settings: RuntimeSettings): ModelTransport {
   const streamer = settings.useMockModel ? createInAppMockStreamer() : expoStreamer;
   // The mock never leaves the device, so its base URL is a placeholder.
   const baseUrl = settings.useMockModel ? 'http://mock.local' : settings.baseUrl;
-  return new HttpModelTransport(baseUrl, streamer);
+  const token = settings.useMockModel ? '' : (settings.proxyToken ?? '').trim();
+  return new HttpModelTransport(
+    baseUrl,
+    streamer,
+    token ? { authorization: `Bearer ${token}` } : {},
+  );
 }
 
 /** Ordered most to least capable; the fallback ladder only ever walks down it. */
-export const MODEL_LADDER: ModelId[] = [
-  'claude-opus-5',
-  'claude-sonnet-5',
-  'claude-haiku-4-5',
-];
+export const MODEL_LADDER: ModelId[] = CURRENT_MODELS;
 
 export function fallbacksFor(model: ModelId): ModelId[] {
   const index = MODEL_LADDER.indexOf(model);

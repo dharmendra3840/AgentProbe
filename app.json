@@ -42,7 +42,6 @@
         }
       ],
       "expo-sqlite",
-      "expo-sharing",
       "./plugins/with-cleartext-traffic"
     ],
     "experiments": {

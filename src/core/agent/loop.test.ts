@@ -134,13 +134,13 @@ describe('runAgent — retry and fallback', () => {
     });
 
     expect(run.status).toBe('ok');
-    expect(transport.calls).toEqual(['claude-opus-5', 'claude-opus-5']);
+    expect(transport.calls).toEqual(['claude-opus-5-5', 'claude-opus-5-5']);
     expect(run.spans.filter((span) => span.type === 'retry')).toHaveLength(1);
   });
 
   it('falls back down the model ladder once retries are exhausted', async () => {
     const transport = new ScriptedTransport((_, model) =>
-      model === 'claude-opus-5'
+      model === 'claude-opus-5-5'
         ? new AgentError('network', 'overloaded')
         : textTurn('served by the fallback'),
     );
@@ -155,14 +155,14 @@ describe('runAgent — retry and fallback', () => {
 
     expect(run.status).toBe('ok');
     expect(transport.calls.slice(0, 3)).toEqual([
-      'claude-opus-5',
-      'claude-opus-5',
-      'claude-opus-5',
+      'claude-opus-5-5',
+      'claude-opus-5-5',
+      'claude-opus-5-5',
     ]);
-    expect(transport.calls[3]).toBe('claude-sonnet-5');
+    expect(transport.calls[3]).toBe('claude-sonnet-5-5');
 
     const fallback = run.spans.find((span) => span.type === 'fallback');
-    expect(fallback?.name).toBe('fallback:claude-opus-5->claude-sonnet-5');
+    expect(fallback?.name).toBe('fallback:claude-opus-5-5->claude-sonnet-5-5');
   });
 
   it('does not fall back on a failure a cheaper model would share', async () => {
@@ -179,7 +179,7 @@ describe('runAgent — retry and fallback', () => {
     expect(run.status).toBe('failed');
     // One attempt, no retry, no ladder: a schema problem is ours, not the
     // model tier's, and spending three models on it is pure waste.
-    expect(transport.calls).toEqual(['claude-opus-5']);
+    expect(transport.calls).toEqual(['claude-opus-5-5']);
   });
 
   it('fails the run when every rung of the ladder is down', async () => {

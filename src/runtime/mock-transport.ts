@@ -26,7 +26,7 @@ export function createInAppMockStreamer(options: MockTransportOptions = {}): Htt
   return async (_url, init) => {
     const body = JSON.parse(init.body) as { model?: string; messages?: WireMessage[] };
     const messages = body.messages ?? [];
-    const model = body.model ?? 'claude-opus-5';
+    const model = body.model ?? 'claude-opus-5-5';
 
     const turn = planTurn(messages);
     const usage = estimateUsage(messages, turn, turnIndexOf(messages));

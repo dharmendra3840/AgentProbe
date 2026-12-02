@@ -50,18 +50,41 @@ type ProbeState =
 
 const PROBE_TIMEOUT_MS = 6_000;
 
-/** Asks the proxy's /health endpoint whether it is up and holds a key. */
-async function probeProxy(baseUrl: string): Promise<ProbeState> {
+/** $4, $0.50 — whole dollars stay whole, cents always show two digits. */
+const perMillion = (usd: number) => (Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`);
+
+/**
+ * Asks the proxy's /health endpoint whether it is up, holds a key, and accepts
+ * this device's token — the three things that otherwise only surface as a
+ * failed run.
+ */
+async function probeProxy(baseUrl: string, token: string): Promise<ProbeState> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
   try {
-    const response = await fetch(`${baseUrl}/health`, { signal: controller.signal });
+    const response = await fetch(`${baseUrl}/health`, {
+      signal: controller.signal,
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+    });
     if (!response.ok) {
       return { status: 'error', detail: `The server answered with HTTP ${response.status}.` };
     }
-    const body = (await response.json()) as { mode?: string; keyConfigured?: boolean };
+    const body = (await response.json()) as {
+      mode?: string;
+      keyConfigured?: boolean;
+      tokenRequired?: boolean;
+      authorized?: boolean;
+    };
     if (body.mode === 'mock') {
       return { status: 'ok', detail: 'Reached the mock model server. Runs through it are free.' };
+    }
+    if (body.tokenRequired && !body.authorized) {
+      return {
+        status: 'error',
+        detail: token
+          ? 'Reached the proxy, but it rejected this token. Check it matches PROXY_TOKEN.'
+          : 'Reached the proxy, and it requires a token. Enter its PROXY_TOKEN below.',
+      };
     }
     if (body.keyConfigured === false) {
       return {
@@ -70,7 +93,12 @@ async function probeProxy(baseUrl: string): Promise<ProbeState> {
           'Reached the proxy, but it has no API key. Set ANTHROPIC_API_KEY where the proxy runs and restart it.',
       };
     }
-    return { status: 'ok', detail: 'Reached the proxy, and it has an API key configured.' };
+    return {
+      status: 'ok',
+      detail: body.tokenRequired
+        ? 'Reached the proxy, the token is accepted, and it has an API key configured.'
+        : 'Reached the proxy and it has an API key — but it has no PROXY_TOKEN, so anyone on your network can use it.',
+    };
   } catch {
     return {
       status: 'error',
@@ -86,7 +114,9 @@ async function probeProxy(baseUrl: string): Promise<ProbeState> {
 function SettingsScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const { baseUrl, useMockModel, model, effort, persistError, set, reset } = useSettings();
+  const { baseUrl, proxyToken, useMockModel, model, effort, persistError, set, reset } =
+    useSettings();
+  const [tokenDraft, setTokenDraft] = useState(proxyToken);
 
   const [urlDraft, setUrlDraft] = useState(baseUrl);
   const [probe, setProbe] = useState<ProbeState>({ status: 'idle' });
@@ -102,7 +132,7 @@ function SettingsScreen() {
 
   const draftUrl = normalizeBaseUrl(urlDraft);
   const urlValid = isValidBaseUrl(urlDraft);
-  const urlDirty = draftUrl !== baseUrl;
+  const urlDirty = draftUrl !== baseUrl || tokenDraft.trim() !== proxyToken;
   const supportsEffort = MODEL_RATES[model].adaptiveThinking;
 
   // A modal has no back arrow on iOS, and none at all when it is the first
@@ -112,15 +142,19 @@ function SettingsScreen() {
   const saveUrl = () => {
     if (!urlValid) return;
     set('baseUrl', draftUrl);
+    set('proxyToken', tokenDraft.trim());
     setUrlDraft(draftUrl);
     setProbe({ status: 'idle' });
-    toast('Proxy address saved');
+    toast('Proxy settings saved');
   };
 
   const testConnection = async () => {
     if (!urlValid) return;
     setProbe({ status: 'checking' });
-    setProbe(await probeProxy(draftUrl));
+    // Test what is typed, and keep it: testing a token you then lose is worse
+    // than saving one that does not work yet.
+    if (tokenDraft.trim() !== proxyToken) set('proxyToken', tokenDraft.trim());
+    setProbe(await probeProxy(draftUrl, tokenDraft.trim()));
   };
 
   const deleteNotes = async () => {
@@ -151,6 +185,7 @@ function SettingsScreen() {
     if (!ok) return;
     reset();
     setUrlDraft(DEFAULT_SETTINGS.baseUrl);
+    setTokenDraft(DEFAULT_SETTINGS.proxyToken);
     setProbe({ status: 'idle' });
     toast('Settings reset', 'info');
   };
@@ -229,9 +264,41 @@ function SettingsScreen() {
                 ) : null}
               </View>
 
+              <View style={{ gap: space.xs }}>
+                <Text style={[type.overline, { color: theme.textMuted }]}>Token</Text>
+                <TextInput
+                  value={tokenDraft}
+                  onChangeText={(value) => {
+                    setTokenDraft(value);
+                    setProbe({ status: 'idle' });
+                  }}
+                  onSubmitEditing={saveUrl}
+                  placeholder="The proxy's PROXY_TOKEN"
+                  placeholderTextColor={theme.textFaint}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  secureTextEntry
+                  returnKeyType="done"
+                  accessibilityLabel="Proxy token"
+                  testID="settings-proxy-token"
+                  style={[
+                    type.body,
+                    {
+                      color: theme.text,
+                      minHeight: 46,
+                      paddingHorizontal: space.md,
+                      borderRadius: radius.md,
+                      borderWidth: 1,
+                      borderColor: theme.borderStrong,
+                      backgroundColor: theme.surfaceAlt,
+                    },
+                  ]}
+                />
+              </View>
+
               <View style={{ flexDirection: 'row', gap: space.sm }}>
                 <Button
-                  label={urlDirty ? 'Save address' : 'Saved'}
+                  label={urlDirty ? 'Save' : 'Saved'}
                   icon={urlDirty ? undefined : 'checkmark'}
                   onPress={saveUrl}
                   disabled={!urlValid || !urlDirty}
@@ -252,7 +319,8 @@ function SettingsScreen() {
 
               <Text style={[type.caption, { color: theme.textFaint }]}>
                 Start it with <Text style={type.mono}>npm run proxy</Text> on your computer. The API
-                key stays there and is never stored on this device. From a physical phone,{' '}
+                key stays there and is never stored on this device; the token only lets this phone
+                use the proxy. From a physical phone,{' '}
                 <Text style={type.mono}>localhost</Text> is the phone itself — use the computer’s LAN
                 address.
               </Text>
@@ -266,7 +334,7 @@ function SettingsScreen() {
                     {index > 0 ? <Divider spacing={0} /> : null}
                     <ListRow
                       title={MODEL_RATES[id].label}
-                      subtitle={`$${MODEL_RATES[id].input} in · $${MODEL_RATES[id].output} out per million tokens`}
+                      subtitle={`${perMillion(MODEL_RATES[id].input)} in · ${perMillion(MODEL_RATES[id].output)} out per million tokens`}
                       selected={model === id}
                       onPress={() => set('model', id)}
                     />

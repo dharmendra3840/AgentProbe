@@ -132,16 +132,17 @@ The API key **never touches the device**. A React Native bundle is readable on a
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...   # your key, on your machine only
+export PROXY_TOKEN=pick-a-long-random-string   # who may use the proxy
 npm run proxy                          # http://localhost:8787
 ```
 
-Then open **Settings** (the gear on the Agent tab), switch the model to **Live · via proxy**, enter the proxy address and tap **Test** — it checks that the proxy is reachable and holds a key before you spend a run finding out. On a physical device use your machine's LAN address, not `localhost`.
+Then open **Settings** (the gear on the Agent tab), switch the model to **Live · via proxy**, enter the proxy address and the same `PROXY_TOKEN`, and tap **Test** — it checks that the proxy is reachable and holds a key before you spend a run finding out. On a physical device use your machine's LAN address, not `localhost`.
 
 There is no field for the key in the app, on purpose. The address is plain `http://` because it is a proxy on your own machine; the build allows cleartext for that reason (see [`plugins/with-cleartext-traffic.js`](plugins/with-cleartext-traffic.js)). Anything deployed beyond your own network should be HTTPS.
 
-Not every model takes the same request: Haiku 4.5 has no adaptive thinking and no effort setting, so the transport leaves both out for it. That matters most on the fallback ladder, where Haiku is the last rung.
+The app offers the current models — Opus 5.5, Sonnet 5.5 and Haiku 5.5 — and falls back down that list during an outage. Older model ids still price and label correctly in stored or imported traces. Not every model takes the same request (Haiku 4.5 has no adaptive thinking or effort setting), so the transport builds the body per model.
 
-The proxy also enforces a **model allowlist** and an **output-token cap** — guardrails a client cannot be trusted with, because a modified client should not be able to bill the account for a 128K completion on a model nobody approved.
+The proxy is also where the key's limits are enforced, because a client cannot be trusted with them: a **shared token** (without one, anyone on your network can spend the key — the proxy warns at startup), a **model allowlist**, an **output-token cap**, a body-size limit, and a request **rebuilt from an allowlist of fields** rather than forwarded — so a modified client cannot add server tools that bill per use, or ask for a 128K completion on a model nobody approved.
 
 ---
 
