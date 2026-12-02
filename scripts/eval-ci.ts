@@ -9,6 +9,7 @@
  *   npm run eval:ci                     # gate: fails the build on a regression
  *   npm run eval:ci -- --chaos brownout # resilience score under fault injection
  *   npm run eval:baseline               # record the current run as the baseline
+ *   npm run eval:ci -- --suite my.json  # a suite exported from the app (own baseline)
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -22,6 +23,7 @@ import { createCaseRunner } from '../src/core/evals/harness';
 import { toBaselineJson, toConsoleSummary, toMarkdown } from '../src/core/evals/report';
 import { runSuite } from '../src/core/evals/runner';
 import { regressedCaseIds } from '../src/core/evals/baseline';
+import { parseSuiteJson, SuiteFormatError } from '../src/core/evals/suite-io';
 import { GOLDEN_SUITE } from '../src/core/evals/suites/golden';
 import type { SuiteResult } from '../src/core/types';
 import { createMockStreamer } from '../server/mock/streamer';
@@ -32,28 +34,35 @@ import {
 } from '../server/mock/fixtures';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const BASELINE_PATH = resolve(ROOT, 'evals/baseline.json');
 const REPORT_PATH = resolve(ROOT, 'evals/last-report.md');
 
 interface Args {
   writeBaseline: boolean;
   chaos: string | null;
   repetitions: number | null;
+  suitePath: string | null;
 }
 
 function parseArgs(argv: string[]): Args {
   const chaosIndex = argv.indexOf('--chaos');
   const repsIndex = argv.indexOf('--reps');
+  const suiteIndex = argv.indexOf('--suite');
   return {
     writeBaseline: argv.includes('--write-baseline'),
     chaos: chaosIndex !== -1 ? (argv[chaosIndex + 1] ?? null) : null,
     repetitions: repsIndex !== -1 ? Number(argv[repsIndex + 1]) : null,
+    suitePath: suiteIndex !== -1 ? (argv[suiteIndex + 1] ?? null) : null,
   };
 }
 
-function loadBaseline(): SuiteResult | null {
+/** Golden keeps its historical path; every other suite gets its own file. */
+function baselinePathFor(suiteId: string): string {
+  return resolve(ROOT, suiteId === GOLDEN_SUITE.id ? 'evals/baseline.json' : `evals/baseline-${suiteId}.json`);
+}
+
+function loadBaseline(path: string): SuiteResult | null {
   try {
-    return JSON.parse(readFileSync(BASELINE_PATH, 'utf8')) as SuiteResult;
+    return JSON.parse(readFileSync(path, 'utf8')) as SuiteResult;
   } catch {
     return null;
   }
@@ -82,9 +91,22 @@ async function main(): Promise<number> {
   // you go looking for flakes on purpose.
   if (!process.env.MOCK_DETERMINISTIC) process.env.MOCK_DETERMINISTIC = '1';
 
-  const suite = args.repetitions
-    ? { ...GOLDEN_SUITE, repetitions: args.repetitions }
-    : GOLDEN_SUITE;
+  let base = GOLDEN_SUITE;
+  if (args.suitePath) {
+    try {
+      base = parseSuiteJson(readFileSync(resolve(process.cwd(), args.suitePath), 'utf8'));
+    } catch (err) {
+      if (err instanceof SuiteFormatError) {
+        console.error(`${args.suitePath} is not a valid suite:`);
+        for (const problem of err.problems) console.error(`  - ${problem}`);
+        return 2;
+      }
+      console.error(`Could not read ${args.suitePath}: ${err instanceof Error ? err.message : String(err)}`);
+      return 2;
+    }
+  }
+  const BASELINE_PATH = baselinePathFor(base.id);
+  const suite = args.repetitions ? { ...base, repetitions: args.repetitions } : base;
 
   const transport = new HttpModelTransport('http://mock.local', createMockStreamer());
 
@@ -108,7 +130,7 @@ async function main(): Promise<number> {
       (args.chaos ? ` under chaos "${args.chaos}"` : ''),
   );
 
-  const baseline = args.writeBaseline ? null : loadBaseline();
+  const baseline = args.writeBaseline ? null : loadBaseline(BASELINE_PATH);
   const result = await runSuite({
     suite,
     runCase,
@@ -132,7 +154,9 @@ async function main(): Promise<number> {
 
   if (!baseline) {
     console.log('');
-    console.log('No baseline found. Record one with: npm run eval:baseline');
+    console.log(
+      `No baseline found. Record one with: npm run eval:baseline${args.suitePath ? ` -- --suite ${args.suitePath}` : ''}`,
+    );
     return 0;
   }
 

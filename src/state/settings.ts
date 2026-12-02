@@ -32,6 +32,8 @@ export interface SettingsState {
   effort: EffortLevel;
   /** Active chaos profile id, or null for none. */
   chaosProfileId: string | null;
+  /** The suite the Evals tab runs: `golden` or the id of one the user made. */
+  suiteId: string;
   /** Repetitions per eval case; >= 3 is what makes flake detection possible. */
   repetitions: number;
   hydrated: boolean;
@@ -51,6 +53,7 @@ export type PersistedSettings = Pick<
   | 'model'
   | 'effort'
   | 'chaosProfileId'
+  | 'suiteId'
   | 'repetitions'
 >;
 
@@ -65,6 +68,7 @@ export const DEFAULT_SETTINGS: PersistedSettings = {
   model: 'claude-opus-5-5',
   effort: 'medium',
   chaosProfileId: null,
+  suiteId: 'golden',
   repetitions: 3,
 };
 
@@ -83,6 +87,7 @@ const VALIDATORS: { [K in keyof PersistedSettings]: (value: unknown) => boolean 
   effort: (value) => EFFORT_LEVELS.includes(value as EffortLevel),
   chaosProfileId: (value) =>
     value === null || CHAOS_PROFILES.some((profile) => profile.id === value),
+  suiteId: (value) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$/.test(value),
   repetitions: (value) =>
     typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 10,
 };

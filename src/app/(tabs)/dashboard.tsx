@@ -42,6 +42,8 @@ import {
   type CrashEntry,
 } from '@/runtime/crash-log';
 import { listRunMetrics, listRuns, listSuiteResults, type RunMetric } from '@/runtime/db';
+import { useSettings } from '@/state/settings';
+import { selectedSuite, useSuites } from '@/state/suites';
 
 const SUITES_CHARTED = 20;
 const RUNS_SCANNED_FOR_ERRORS = 100;
@@ -75,7 +77,8 @@ function DashboardScreen() {
   const load = useCallback(async () => {
     try {
       const [suites, metrics, recentRuns] = await Promise.all([
-        listSuiteResults(SUITES_CHARTED),
+        // Read deeper than we chart: the results are filtered to one suite below.
+        listSuiteResults(SUITES_CHARTED * 4),
         listRunMetrics(),
         listRuns({ limit: RUNS_SCANNED_FOR_ERRORS }),
       ]);
@@ -104,7 +107,13 @@ function DashboardScreen() {
     />
   );
 
-  const suites = data?.suites ?? [];
+  // Suite figures describe one suite at a time — the one selected on Evals.
+  // Averaging a 20-case golden run with a 3-case smoke suite into one trend
+  // line would describe neither.
+  const suiteId = useSettings((state) => state.suiteId);
+  const custom = useSuites((state) => state.custom);
+  const suiteName = selectedSuite(custom, suiteId).name;
+  const suites = (data?.suites ?? []).filter((suite) => suite.suiteId === suiteId).slice(-SUITES_CHARTED);
   const metrics = data?.metrics ?? [];
   const recentRuns = data?.recentRuns ?? [];
 
@@ -267,7 +276,7 @@ function DashboardScreen() {
             />
           </StatRow>
 
-          <SectionHeader caption={suites.length ? `last ${plural(suites.length, 'suite run')}` : undefined}>
+          <SectionHeader caption={suites.length ? `${suiteName} · last ${plural(suites.length, 'run')}` : suiteName}>
             Trends
           </SectionHeader>
           <Card style={{ gap: space.lg }}>

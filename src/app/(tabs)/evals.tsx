@@ -11,7 +11,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 
 import { ErrorBoundary } from '@/components/error-boundary';
@@ -39,17 +39,13 @@ import {
 import { space, tint, type, useTheme, verdictColor } from '@/constants/design';
 import { findProfile } from '@/core/chaos/engine';
 import { sortByDiffSeverity } from '@/core/evals/baseline';
-import { GOLDEN_SUITE } from '@/core/evals/suites/golden';
 import { formatDuration, formatPercent, formatWhen, plural, truncate } from '@/core/format';
 import { formatUsd } from '@/core/pricing';
 import type { CaseResult, DiffVerdict, EvalCase } from '@/core/types';
 import { useEvals } from '@/state/evals';
 import { REPETITION_OPTIONS, useSettings } from '@/state/settings';
+import { isBuiltIn, selectedSuite, useSuites } from '@/state/suites';
 
-const CASES_BY_ID = new Map<string, EvalCase>(
-  GOLDEN_SUITE.cases.map((evalCase) => [evalCase.id, evalCase]),
-);
-const TAG_COUNT = new Set(GOLDEN_SUITE.cases.flatMap((evalCase) => evalCase.tags)).size;
 
 type CaseFilter = 'all' | 'attention' | 'flaky' | 'regressed';
 
@@ -59,28 +55,46 @@ function EvalsScreen() {
   const {
     isRunning,
     progress,
-    result,
+    result: lastResult,
     resultIsPartial,
     baseline,
     lastError,
-    runGolden,
+    runSuite: runSelectedSuite,
     cancel,
     loadBaseline,
     promoteToBaseline,
     dropBaseline,
     markdown,
   } = useEvals();
-  const { repetitions, chaosProfileId, useMockModel, set } = useSettings();
+  const { repetitions, chaosProfileId, useMockModel, suiteId, set } = useSettings();
   const [caseFilter, setCaseFilter] = useState<CaseFilter>('all');
+
+  // Subscribing to `custom` re-renders when a suite is edited elsewhere.
+  const custom = useSuites((state) => state.custom);
+  const loadSuites = useSuites((state) => state.load);
+  const suite = selectedSuite(custom, suiteId);
+  const casesById = useMemo(
+    () => new Map<string, EvalCase>(suite.cases.map((evalCase) => [evalCase.id, evalCase])),
+    [suite],
+  );
+  const tagCount = new Set(suite.cases.flatMap((evalCase) => evalCase.tags)).size;
+
+  // The last result is shown only while its own suite is selected: switching
+  // suites must not leave another suite's verdicts on screen.
+  const result = lastResult && lastResult.suiteId === suite.id ? lastResult : null;
 
   useFocusEffect(
     useCallback(() => {
-      loadBaseline().catch(() => {});
-    }, [loadBaseline]),
+      loadSuites().catch(() => {});
+    }, [loadSuites]),
   );
 
+  useEffect(() => {
+    loadBaseline().catch(() => {});
+  }, [loadBaseline, suiteId]);
+
   const chaosProfile = findProfile(chaosProfileId);
-  const totalRuns = GOLDEN_SUITE.cases.length * repetitions;
+  const totalRuns = suite.cases.length * repetitions;
 
   const ordered = useMemo(
     () => (result ? sortByDiffSeverity(result.cases, result.baselineDiff) : []),
@@ -118,10 +132,10 @@ function EvalsScreen() {
 
   const runSuite = useCallback(async () => {
     setCaseFilter('all');
-    const outcome = await runGolden();
+    const outcome = await runSelectedSuite();
     if (outcome === 'stopped') toast('Suite stopped before any case finished', 'info');
     if (outcome === 'partial') toast('Suite stopped — showing the cases that finished', 'info');
-  }, [runGolden]);
+  }, [runSelectedSuite]);
 
   const copyReport = useCallback(async () => {
     const text = markdown();
@@ -203,8 +217,30 @@ function EvalsScreen() {
     <Screen>
       <ScreenHeader
         title="Evals"
-        sub={`${GOLDEN_SUITE.cases.length} golden cases across ${TAG_COUNT} tags, scored on what the agent did — not on how it worded the answer.`}
+        sub="Cases scored on what the agent did — not on how it worded the answer."
       />
+
+      <Card style={{ marginBottom: space.md }}>
+        <ListRow
+          icon="albums-outline"
+          title={suite.name}
+          subtitle={`${plural(suite.cases.length, 'case')} across ${plural(tagCount, 'tag')}${isBuiltIn(suite.id) ? ' · built in' : ''}`}
+          onPress={() => router.push('/suites')}
+          right={
+            <Text style={[type.label, { color: theme.accent }]}>{isRunning ? '' : 'Change'}</Text>
+          }
+        />
+        <Button
+          label={isBuiltIn(suite.id) ? 'View cases' : 'Edit cases'}
+          icon={isBuiltIn(suite.id) ? 'list-outline' : 'create-outline'}
+          variant="secondary"
+          size="sm"
+          disabled={isRunning}
+          onPress={() => router.push({ pathname: '/suite/[id]', params: { id: suite.id } })}
+          style={{ marginTop: space.sm }}
+          testID="edit-suite"
+        />
+      </Card>
 
       <Card>
         <Text style={[type.overline, { color: theme.textMuted, marginBottom: space.sm }]}>
@@ -244,7 +280,7 @@ function EvalsScreen() {
 
         <View style={{ flexDirection: 'row', gap: space.sm, marginTop: space.md }}>
           <Button
-            label={isRunning ? 'Running…' : 'Run golden suite'}
+            label={isRunning ? 'Running…' : 'Run suite'}
             icon={isRunning ? undefined : 'play'}
             onPress={() => void runSuite()}
             loading={isRunning}
@@ -307,7 +343,7 @@ function EvalsScreen() {
 
           {resultIsPartial ? (
             <Note tone="warn" title="Stopped early — partial result">
-              {plural(result.cases.length, 'case')} of {GOLDEN_SUITE.cases.length} finished. A
+              {plural(result.cases.length, 'case')} of {suite.cases.length} finished. A
               partial result is not saved to history and cannot become the baseline.
             </Note>
           ) : regressedIds.size > 0 ? (
@@ -411,6 +447,7 @@ function EvalsScreen() {
                 <CaseRow
                   key={entry.caseId}
                   result={entry}
+                  evalCase={casesById.get(entry.caseId)}
                   diff={result.baselineDiff?.[entry.caseId]}
                 />
               ))
@@ -430,11 +467,18 @@ function EvalsScreen() {
   );
 }
 
-function CaseRow({ result, diff }: { result: CaseResult; diff?: DiffVerdict }) {
+function CaseRow({
+  result,
+  diff,
+  evalCase,
+}: {
+  result: CaseResult;
+  diff?: DiffVerdict;
+  evalCase?: EvalCase;
+}) {
   const theme = useTheme();
   const [expanded, setExpanded] = useState(false);
 
-  const evalCase = CASES_BY_ID.get(result.caseId);
   const isRegression = diff === 'REGRESSED';
   const isFixed = diff === 'FIXED';
   const label = isRegression ? 'REGRESSED' : isFixed ? 'FIXED' : result.verdict;

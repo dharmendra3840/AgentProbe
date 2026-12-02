@@ -1,0 +1,26 @@
+appId: com.emergent.agentprobe
+---
+# Editable suites: the golden suite opens read-only, a duplicate can take a new
+# case, and the new case is saved into the suite.
+- launchApp:
+    clearState: true
+- tapOn: "Evals"
+- tapOn:
+    id: "edit-suite"
+- assertVisible: "Built in and read-only"
+- tapOn: "Duplicate to edit"
+- tapOn:
+    id: "add-case"
+- tapOn:
+    id: "case-prompt"
+- inputText: "Maestro check: what is 7 * 6?"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "save-case"
+    direction: DOWN
+- tapOn:
+    id: "save-case"
+- scrollUntilVisible:
+    element: ".*Maestro check.*"
+    direction: DOWN

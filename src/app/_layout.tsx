@@ -124,6 +124,9 @@ export default function RootLayout() {
         }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="trace/[id]" options={{ title: 'Trace' }} />
+        <Stack.Screen name="suites" options={{ title: 'Suites' }} />
+        <Stack.Screen name="suite/[id]/index" options={{ title: 'Suite' }} />
+        <Stack.Screen name="suite/[id]/case/[caseId]" options={{ title: 'Case' }} />
         <Stack.Screen
           name="settings"
           options={{ title: 'Settings', presentation: 'modal' }}

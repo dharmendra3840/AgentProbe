@@ -10,8 +10,7 @@ import { create } from 'zustand';
 
 import { createCaseRunner } from '@/core/evals/harness';
 import { toMarkdown } from '@/core/evals/report';
-import { runSuite, type SuiteProgress } from '@/core/evals/runner';
-import { GOLDEN_SUITE } from '@/core/evals/suites/golden';
+import { runSuite as executeSuite, type SuiteProgress } from '@/core/evals/runner';
 import type { SuiteResult } from '@/core/types';
 import { createAgentConfig, createEvalToolContext, createTransport } from '@/runtime/agent';
 import {
@@ -23,6 +22,7 @@ import {
 } from '@/runtime/db';
 
 import { useSettings } from './settings';
+import { useSuites } from './suites';
 
 /**
  * How a suite run ended, so the screen can acknowledge it. `stopped` means the
@@ -45,7 +45,8 @@ export interface EvalsState {
   history: SuiteResult[];
   lastError: string | null;
 
-  runGolden: () => Promise<SuiteOutcome>;
+  /** Runs the suite selected in Settings (`suiteId`). */
+  runSuite: () => Promise<SuiteOutcome>;
   cancel: () => void;
   loadBaseline: () => Promise<void>;
   loadHistory: () => Promise<void>;
@@ -67,7 +68,7 @@ export const useEvals = create<EvalsState>((set, get) => ({
   history: [],
   lastError: null,
 
-  runGolden: async () => {
+  runSuite: async () => {
     if (starting || get().isRunning) return 'busy';
     starting = true;
 
@@ -77,7 +78,7 @@ export const useEvals = create<EvalsState>((set, get) => ({
 
     try {
       const settings = useSettings.getState();
-      const suite = { ...GOLDEN_SUITE, repetitions: settings.repetitions };
+      const suite = { ...useSuites.getState().selected(), repetitions: settings.repetitions };
       const baseline = await getBaseline(suite.id);
       set({ baseline });
 
@@ -91,7 +92,7 @@ export const useEvals = create<EvalsState>((set, get) => ({
         signal: controller.signal,
       });
 
-      const result = await runSuite({
+      const result = await executeSuite({
         suite,
         runCase,
         baseline,
@@ -130,7 +131,8 @@ export const useEvals = create<EvalsState>((set, get) => ({
 
   cancel: () => abortController?.abort(),
 
-  loadBaseline: async () => set({ baseline: await getBaseline(GOLDEN_SUITE.id) }),
+  loadBaseline: async () =>
+    set({ baseline: await getBaseline(useSuites.getState().selected().id) }),
 
   loadHistory: async () => set({ history: await listSuiteResults(30) }),
 
@@ -148,7 +150,7 @@ export const useEvals = create<EvalsState>((set, get) => ({
   },
 
   dropBaseline: async () => {
-    await clearBaseline(GOLDEN_SUITE.id);
+    await clearBaseline(useSuites.getState().selected().id);
     set({ baseline: null });
   },
 

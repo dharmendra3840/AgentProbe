@@ -18,7 +18,7 @@
 
 import * as SQLite from 'expo-sqlite';
 
-import type { Run, RunStatus, SuiteResult } from '@/core/types';
+import type { EvalSuite, Run, RunStatus, SuiteResult } from '@/core/types';
 
 const DB_NAME = 'agentprobe.db';
 const SCHEMA_VERSION = 1;
@@ -72,6 +72,13 @@ CREATE TABLE IF NOT EXISTS queued_runs (
   input TEXT NOT NULL,
   chaosProfileId TEXT,
   createdAt INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS suites (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  updatedAt INTEGER NOT NULL,
+  payload TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -356,6 +363,37 @@ export async function getBaseline(suiteId: string): Promise<SuiteResult | null> 
 export async function clearBaseline(suiteId: string): Promise<void> {
   const db = await getDatabase();
   await db.runAsync('DELETE FROM baselines WHERE suiteId = ?', suiteId);
+}
+
+// ---------------------------------------------------------------------------
+// Suites the user made (FR-4.1). The golden suite ships in the bundle and is
+// never stored; a suite here is validated JSON, the same format eval:ci reads.
+// ---------------------------------------------------------------------------
+
+export async function listSuiteDefinitions(): Promise<EvalSuite[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ payload: string }>(
+    'SELECT payload FROM suites ORDER BY updatedAt DESC',
+  );
+  return parseRows<EvalSuite>(rows);
+}
+
+export async function saveSuiteDefinition(suite: EvalSuite): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    'INSERT OR REPLACE INTO suites (id, name, updatedAt, payload) VALUES (?, ?, ?, ?)',
+    suite.id,
+    suite.name,
+    Date.now(),
+    JSON.stringify(suite),
+  );
+}
+
+/** Removes a suite and its baseline; its past results stay in history. */
+export async function deleteSuiteDefinition(id: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('DELETE FROM suites WHERE id = ?', id);
+  await db.runAsync('DELETE FROM baselines WHERE suiteId = ?', id);
 }
 
 // ---------------------------------------------------------------------------
