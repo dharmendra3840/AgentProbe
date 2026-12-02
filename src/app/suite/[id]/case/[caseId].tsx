@@ -37,7 +37,7 @@ import {
   type FieldSpec,
 } from '@/core/evals/suite-io';
 import type { Assertion, EvalCase } from '@/core/types';
-import { findSuite, isBuiltIn, useSuites } from '@/state/suites';
+import { findSuite, isBuiltIn, NEW_CASE_ROUTE, useSuites } from '@/state/suites';
 
 type AssertionRecord = Record<string, unknown>;
 
@@ -62,7 +62,7 @@ function CaseScreen() {
   const params = useLocalSearchParams<{ id: string; caseId: string }>();
   const suiteId = String(params.id ?? '');
   const caseId = String(params.caseId ?? '');
-  const isNew = caseId === 'new';
+  const isNew = caseId === NEW_CASE_ROUTE;
 
   const custom = useSuites((state) => state.custom);
   const { saveCase, removeCase } = useSuites();
@@ -90,14 +90,21 @@ function CaseScreen() {
   const [initial, setInitial] = useState<EvalCase | null>(null);
   const [draft, setDraft] = useState<EvalCase | null>(null);
   const [tagText, setTagText] = useState('');
+  // One stable key per assertion. Keyed by position, deleting assertion 1
+  // left assertion 2's card showing assertion 1's typed number: the field's
+  // text lives in the card's own state.
+  const [keys, setKeys] = useState<string[]>([]);
   if (initial === null && seed !== null) {
     setInitial(seed);
     setDraft(seed);
+    setKeys(seed.assertions.map(() => newKey()));
     setTagText(seed.tags.join(', '));
   }
   const [picking, setPicking] = useState(false);
   const [saving, setSaving] = useState(false);
   const savedRef = useRef(false);
+  // Guards Save against a double tap, which could pop two screens.
+  const savingRef = useRef(false);
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
 
@@ -141,6 +148,8 @@ function CaseScreen() {
     update({ assertions: draft.assertions.map((existing, i) => (i === index ? next : existing)) });
 
   const save = async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       await saveCase(suite.id, draft, isNew ? undefined : caseId);
@@ -149,6 +158,7 @@ function CaseScreen() {
       router.back();
     } catch (err) {
       toast(err instanceof Error ? err.message : String(err), 'danger');
+      savingRef.current = false;
     } finally {
       setSaving(false);
     }
@@ -292,14 +302,17 @@ function CaseScreen() {
         <View style={{ gap: space.sm }}>
           {draft.assertions.map((assertion, index) => (
             <AssertionEditor
-              key={index}
+              key={keys[index] ?? index}
               index={index}
               assertion={assertion}
               readOnly={readOnly}
               onChange={(next) => updateAssertion(index, next)}
               onRemove={
                 draft.assertions.length > 1
-                  ? () => update({ assertions: draft.assertions.filter((_, i) => i !== index) })
+                  ? () => {
+                      update({ assertions: draft.assertions.filter((_, i) => i !== index) });
+                      setKeys(keys.filter((_, i) => i !== index));
+                    }
                   : undefined
               }
             />
@@ -326,6 +339,7 @@ function CaseScreen() {
                           selected={false}
                           onPress={() => {
                             update({ assertions: [...draft.assertions, ASSERTION_CATALOG[kind].create()] });
+                            setKeys([...keys, newKey()]);
                             setPicking(false);
                           }}
                         />
@@ -383,6 +397,12 @@ function CaseScreen() {
       </Screen>
     </KeyboardAvoidingView>
   );
+}
+
+let keyCounter = 0;
+function newKey(): string {
+  keyCounter += 1;
+  return `a${keyCounter}`;
 }
 
 function AssertionEditor({

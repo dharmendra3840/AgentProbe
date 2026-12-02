@@ -389,11 +389,16 @@ export async function saveSuiteDefinition(suite: EvalSuite): Promise<void> {
   );
 }
 
-/** Removes a suite and its baseline; its past results stay in history. */
+/**
+ * Removes a suite with its baseline and past results. Results are keyed by
+ * suite id, so keeping them would hand a deleted suite's history to the next
+ * suite that gets the same id.
+ */
 export async function deleteSuiteDefinition(id: string): Promise<void> {
   const db = await getDatabase();
   await db.runAsync('DELETE FROM suites WHERE id = ?', id);
   await db.runAsync('DELETE FROM baselines WHERE suiteId = ?', id);
+  await db.runAsync('DELETE FROM suite_results WHERE suiteId = ?', id);
 }
 
 // ---------------------------------------------------------------------------

@@ -76,6 +76,8 @@ function DashboardScreen() {
 
   const load = useCallback(async () => {
     try {
+      // The trend header names the selected suite, which may be a custom one.
+      if (!useSuites.getState().loaded) await useSuites.getState().load();
       const [suites, metrics, recentRuns] = await Promise.all([
         // Read deeper than we chart: the results are filtered to one suite below.
         listSuiteResults(SUITES_CHARTED * 4),

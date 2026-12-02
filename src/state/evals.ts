@@ -48,10 +48,11 @@ export interface EvalsState {
   /** Runs the suite selected in Settings (`suiteId`). */
   runSuite: () => Promise<SuiteOutcome>;
   cancel: () => void;
-  loadBaseline: () => Promise<void>;
+  /** Loads the baseline of the given suite (the one on screen). */
+  loadBaseline: (suiteId: string) => Promise<void>;
   loadHistory: () => Promise<void>;
   promoteToBaseline: () => Promise<boolean>;
-  dropBaseline: () => Promise<void>;
+  dropBaseline: (suiteId: string) => Promise<void>;
   markdown: () => string;
 }
 
@@ -78,6 +79,9 @@ export const useEvals = create<EvalsState>((set, get) => ({
 
     try {
       const settings = useSettings.getState();
+      // Never run before the custom suites are loaded: the selection would
+      // fall back to golden and run the wrong suite.
+      if (!useSuites.getState().loaded) await useSuites.getState().load();
       const suite = { ...useSuites.getState().selected(), repetitions: settings.repetitions };
       const baseline = await getBaseline(suite.id);
       set({ baseline });
@@ -131,8 +135,10 @@ export const useEvals = create<EvalsState>((set, get) => ({
 
   cancel: () => abortController?.abort(),
 
-  loadBaseline: async () =>
-    set({ baseline: await getBaseline(useSuites.getState().selected().id) }),
+  // The suite id comes from the caller rather than the selection: right after
+  // a cold start the custom suites are not loaded yet and the selection falls
+  // back to golden, which showed (and dropped) the wrong suite's baseline.
+  loadBaseline: async (suiteId) => set({ baseline: await getBaseline(suiteId) }),
 
   loadHistory: async () => set({ history: await listSuiteResults(30) }),
 
@@ -141,7 +147,7 @@ export const useEvals = create<EvalsState>((set, get) => ({
     if (!result || resultIsPartial) return false;
     try {
       await saveBaseline(result);
-      await get().loadBaseline();
+      await get().loadBaseline(result.suiteId);
       return true;
     } catch (err) {
       set({ lastError: err instanceof Error ? err.message : String(err) });
@@ -149,8 +155,8 @@ export const useEvals = create<EvalsState>((set, get) => ({
     }
   },
 
-  dropBaseline: async () => {
-    await clearBaseline(useSuites.getState().selected().id);
+  dropBaseline: async (suiteId) => {
+    await clearBaseline(suiteId);
     set({ baseline: null });
   },
 

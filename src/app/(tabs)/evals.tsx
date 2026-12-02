@@ -72,6 +72,7 @@ function EvalsScreen() {
   // Subscribing to `custom` re-renders when a suite is edited elsewhere.
   const custom = useSuites((state) => state.custom);
   const loadSuites = useSuites((state) => state.load);
+  const suitesLoaded = useSuites((state) => state.loaded);
   const suite = selectedSuite(custom, suiteId);
   const casesById = useMemo(
     () => new Map<string, EvalCase>(suite.cases.map((evalCase) => [evalCase.id, evalCase])),
@@ -90,8 +91,9 @@ function EvalsScreen() {
   );
 
   useEffect(() => {
-    loadBaseline().catch(() => {});
-  }, [loadBaseline, suiteId]);
+    // Only once the suites are loaded, so the id is the suite on screen.
+    if (suitesLoaded) loadBaseline(suite.id).catch(() => {});
+  }, [loadBaseline, suite.id, suitesLoaded]);
 
   const chaosProfile = findProfile(chaosProfileId);
   const totalRuns = suite.cases.length * repetitions;
@@ -165,9 +167,9 @@ function EvalsScreen() {
       destructive: true,
     });
     if (!ok) return;
-    await dropBaseline();
+    await dropBaseline(suite.id);
     toast('Baseline dropped', 'info');
-  }, [dropBaseline]);
+  }, [dropBaseline, suite.id]);
 
   // Shown under the result once there is one (that is where "save this as the
   // baseline" belongs), and on its own before the first run.

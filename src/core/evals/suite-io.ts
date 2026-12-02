@@ -235,7 +235,10 @@ export function nextCaseId(suite: Pick<EvalSuite, 'cases'>): string {
   const width = numbered[0]?.[2].length ?? 2;
   let n = numbered.reduce((max, match) => Math.max(max, Number(match[2])), 0) + 1;
   for (;;) {
-    const id = `${prefix}${String(n).padStart(width, '0')}`;
+    let id = `${prefix}${String(n).padStart(width, '0')}`;
+    // A long prefix could push the id past the 24-character limit, making a
+    // new case invalid before the person typed anything.
+    if (id.length > 24) id = `C-${String(n).padStart(2, '0')}`;
     if (!taken.has(id)) return id;
     n++;
   }

@@ -27,7 +27,7 @@ import { describeAssertion } from '@/core/evals/assertions';
 import { serializeSuite } from '@/core/evals/suite-io';
 import { findProfile } from '@/core/chaos/engine';
 import { plural, truncate } from '@/core/format';
-import { findSuite, isBuiltIn, useSuites } from '@/state/suites';
+import { findSuite, isBuiltIn, NEW_CASE_ROUTE, useSuites } from '@/state/suites';
 
 function SuiteScreen() {
   const theme = useTheme();
@@ -112,6 +112,8 @@ function SuiteScreen() {
               value={name}
               onChangeText={setName}
               onSubmitEditing={() => nameDirty && void saveName()}
+              // Leaving the screen blurs the field, so a typed name is kept.
+              onBlur={() => nameDirty && void saveName()}
               maxLength={60}
               returnKeyType="done"
               accessibilityLabel="Suite name"
@@ -143,7 +145,7 @@ function SuiteScreen() {
                 icon="add"
                 variant="ghost"
                 size="sm"
-                onPress={() => openCase('new')}
+                onPress={() => openCase(NEW_CASE_ROUTE)}
                 testID="add-case"
               />
             )

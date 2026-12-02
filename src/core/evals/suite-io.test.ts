@@ -120,6 +120,10 @@ describe('editor helpers', () => {
     expect(nextCaseId(GOLDEN_SUITE)).toBe('EC-21');
     expect(nextCaseId({ cases: [goodCase({ id: 'C-1' }), goodCase({ id: 'C-7' })] })).toBe('C-8');
     expect(nextCaseId({ cases: [] })).toBe('C-01');
+    // Never longer than the 24-character id limit.
+    const long = nextCaseId({ cases: [goodCase({ id: 'ABCDEFGHIJKLMNOPQRSTUV99' })] });
+    expect(long.length).toBeLessThanOrEqual(24);
+    expect(caseProblems(goodCase({ id: long }))).toEqual([]);
   });
 
   it('makes a unique suite id that never claims golden', () => {

@@ -102,7 +102,7 @@ function SuitesScreen() {
     run(async () => {
       const ok = await confirm({
         title: `Delete “${suite.name}”?`,
-        message: `Its ${plural(suite.cases.length, 'case')} and its baseline are deleted. Past results stay in history.`,
+        message: `Its ${plural(suite.cases.length, 'case')}, its baseline and its past results are deleted.`,
         confirmLabel: 'Delete suite',
         destructive: true,
       });

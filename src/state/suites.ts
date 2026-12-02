@@ -21,6 +21,13 @@ import { useSettings } from './settings';
 
 export const BUILT_IN_SUITE_ID = GOLDEN_SUITE.id;
 
+/**
+ * Route segment for "add a case". It starts with "_", which no case id can
+ * (ids start with a letter or digit), so a real case is never mistaken for
+ * it: a case named `new` used to open a blank form instead of itself.
+ */
+export const NEW_CASE_ROUTE = '_new';
+
 export function isBuiltIn(suiteId: string): boolean {
   return suiteId === BUILT_IN_SUITE_ID;
 }

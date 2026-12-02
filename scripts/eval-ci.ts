@@ -55,9 +55,13 @@ function parseArgs(argv: string[]): Args {
   };
 }
 
-/** Golden keeps its historical path; every other suite gets its own file. */
-function baselinePathFor(suiteId: string): string {
-  return resolve(ROOT, suiteId === GOLDEN_SUITE.id ? 'evals/baseline.json' : `evals/baseline-${suiteId}.json`);
+/**
+ * The built-in golden suite keeps its historical path. A --suite file always
+ * gets its own, even when its id is `golden`: an edited export of golden must
+ * not read, or with --write-baseline overwrite, the real CI baseline.
+ */
+function baselinePathFor(suiteId: string, fromFile: boolean): string {
+  return resolve(ROOT, fromFile ? `evals/baseline-${suiteId}.json` : 'evals/baseline.json');
 }
 
 function loadBaseline(path: string): SuiteResult | null {
@@ -105,7 +109,7 @@ async function main(): Promise<number> {
       return 2;
     }
   }
-  const BASELINE_PATH = baselinePathFor(base.id);
+  const BASELINE_PATH = baselinePathFor(base.id, Boolean(args.suitePath));
   const suite = args.repetitions ? { ...base, repetitions: args.repetitions } : base;
 
   const transport = new HttpModelTransport('http://mock.local', createMockStreamer());
