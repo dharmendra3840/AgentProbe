@@ -2,6 +2,11 @@ appId: com.emergent.agentprobe
 ---
 # Editable suites: the golden suite opens read-only, a duplicate can take a new
 # case, and the new case is saved into the suite.
+#
+# Plain text and the header Save on purpose. Punctuation such as * and ? is
+# unreliable through Android text input, and hideKeyboard can press Back on
+# Android, which trips the editor's "Discard changes?" guard. Either left the
+# prompt empty, so Save stayed disabled and the case was never added.
 - launchApp:
     clearState: true
 - tapOn: "Evals"
@@ -13,14 +18,14 @@ appId: com.emergent.agentprobe
     id: "add-case"
 - tapOn:
     id: "case-prompt"
-- inputText: "Maestro check: what is 7 * 6?"
-- hideKeyboard
+- inputText: "Maestro check seven times six"
+# Proves the text landed before relying on it.
+- assertVisible: "Maestro check seven times six"
+- tapOn:
+    id: "save-case-header"
+# The duplicate of golden numbers its next case EC-21.
 - scrollUntilVisible:
     element:
-      id: "save-case"
+      id: "case-row-EC-21"
     direction: DOWN
-- tapOn:
-    id: "save-case"
-- scrollUntilVisible:
-    element: ".*Maestro check.*"
-    direction: DOWN
+- assertVisible: ".*Maestro check seven times six.*"

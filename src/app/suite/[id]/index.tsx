@@ -160,6 +160,7 @@ function SuiteScreen() {
               <Card
                 key={evalCase.id}
                 onPress={() => openCase(evalCase.id)}
+                testID={`case-row-${evalCase.id}`}
                 accessibilityLabel={`${evalCase.id}: ${evalCase.input}. ${plural(evalCase.assertions.length, 'assertion')}.`}
                 accessibilityHint={readOnly ? 'Shows the case' : 'Edits the case'}
                 style={{ padding: space.md }}>
