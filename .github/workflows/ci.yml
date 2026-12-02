@@ -17,8 +17,8 @@ jobs:
     name: Typecheck · Lint · Unit tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
@@ -33,7 +33,7 @@ jobs:
     name: No shipped secrets
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # NFR-2: the API key lives on the proxy, never in the app bundle. A React
       # Native bundle is readable on any rooted device, so a key committed here
       # is a published key. Fail the build rather than discover it later.
@@ -52,8 +52,8 @@ jobs:
     name: Reliability gate (regression suite)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
@@ -65,7 +65,7 @@ jobs:
       - name: Publish report to the job summary
         if: always()
         run: cat evals/last-report.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: eval-report
@@ -75,8 +75,8 @@ jobs:
     name: Resilience under chaos
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
@@ -95,8 +95,8 @@ jobs:
     name: Metro bundle (Android)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
@@ -110,24 +110,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - run: npm ci
 
-      # Maestro drives a real installed app, so it needs a real APK. Prebuild
-      # generates the native project, then Gradle builds it.
+      # Maestro drives a real installed app, so it needs a real APK — and a
+      # RELEASE one. A debug build carries no JavaScript: it loads the bundle
+      # from a Metro dev server, which does not exist here, so every flow would
+      # open onto an error screen. Release builds embed the bundle (and are
+      # signed with the debug key, which is all an emulator needs). Built for
+      # the emulator's ABI only, to keep the job fast.
       - name: Generate the native Android project
         run: npx expo prebuild --platform android --no-install
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon
+      - name: Build release APK for the emulator
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
         working-directory: android
 
       - name: Enable KVM for the emulator
@@ -145,16 +149,18 @@ jobs:
       - name: Run flows on an emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 31
+          api-level: 33
           target: google_apis
           arch: x86_64
+          ram-size: 4096M
           disable-animations: true
-          script: |
-            adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-            maestro test .maestro/
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash .github/scripts/e2e.sh android/app/build/outputs/apk/release/app-release.apk
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: maestro-debug
-          path: ~/.maestro/tests
+          path: |
+            ~/.maestro/tests
+            maestro-report.xml

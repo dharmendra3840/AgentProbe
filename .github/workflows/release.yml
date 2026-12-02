@@ -1,0 +1,97 @@
+name: Release
+
+# Pushing a tag like v1.1.0 builds the Android APK and publishes it as a
+# GitHub release, so the README's "grab the APK" link always points at a build
+# of tagged code — never at a file somebody built by hand on their laptop.
+#
+#   git tag v1.1.0 && git push origin v1.1.0
+#
+# Run it by hand (Actions → Release → Run workflow) to build an APK without
+# publishing: it is attached to the run as an artifact instead.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    name: Build and publish the APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+      - run: npm ci
+
+      # A release that fails its own checks is not a release.
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run eval:ci
+
+      - name: Check the tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version="$(node -p "require('./app.json').expo.version")"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match app.json version $version"
+            exit 1
+          fi
+
+      - name: Generate the native Android project
+        run: npx expo prebuild --platform android --no-install
+
+      # Expo's generated release build is signed with the debug keystore: fine
+      # for installing directly (sideloading), not for the Play Store, which
+      # needs a private upload key held outside the repository.
+      - name: Build release APK
+        run: ./gradlew assembleRelease --no-daemon
+        working-directory: android
+
+      - name: Name the APK and record its checksum
+        id: apk
+        run: |
+          name="AgentProbe-${GITHUB_REF_NAME//\//-}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$name"
+          sha256sum "$name" > "$name.sha256"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          ls -lh "$name"
+
+      - name: Publish the GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v3
+        with:
+          name: AgentProbe ${{ github.ref_name }}
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          files: |
+            ${{ steps.apk.outputs.name }}
+            ${{ steps.apk.outputs.name }}.sha256
+          body: |
+            **Install on Android:** download `${{ steps.apk.outputs.name }}` on the phone and open it (allow installs from your browser when asked). Runs fully offline with the scripted model — no API key needed.
+
+            Signed with a development key: it installs directly, and is not a Play Store build. Verify the download against the `.sha256` file if you like.
+
+      - name: Keep the APK on the run (manual builds)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: agentprobe-apk
+          path: |
+            ${{ steps.apk.outputs.name }}
+            ${{ steps.apk.outputs.name }}.sha256

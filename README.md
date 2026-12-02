@@ -6,6 +6,11 @@ A React Native app that runs a real tool-calling AI agent on your phone — and 
 
 It is a chat app and a test harness for chat apps at the same time.
 
+<p align="center">
+  <img src="docs/demo.gif" width="320" alt="AgentProbe demo: an agent run with a live trace, a span opened to its raw request and response, the Brownout chaos profile switched on, the same agent recovering from injected faults with retries, the golden eval suite running under chaos, and the reliability dashboard.">
+</p>
+<p align="center"><sub>Run → inspect a span → turn on chaos → watch it retry and recover → eval suite under fire → dashboard. Recorded from the web build; the suite step is sped up.</sub></p>
+
 <p>
   <img alt="tests" src="https://img.shields.io/badge/tests-267%20passing-2ea44f">
   <img alt="coverage" src="https://img.shields.io/badge/core%20coverage-91%25-2ea44f">
@@ -32,10 +37,10 @@ Then, in the app:
 1. **Agent tab** → tap the example **Weather + note** (*"What's the weather in Delhi, save it as a note…"*) → **Run**. The answer streams in and the timeline builds live as it happens.
 2. Tap any row in the timeline to see what the model said, the raw request and response, token counts, and cost.
 3. **Chaos tab** → pick **Brownout** (40% HTTP 500s, 20% stream truncation) → run the same prompt again. The trace now marks each injected fault with a red dot, shows the retries that absorbed it, and — on a bad roll — a fallback to a cheaper model. The answer is still correct.
-4. **Evals tab** → **Run golden suite**. 20 cases × 3 repetitions, with any flaky case called out in amber.
+4. **Evals tab** → **Run suite**. The golden suite's 20 cases × 3 repetitions, with any flaky case called out in amber. Duplicate it, or create a suite of your own, to add and edit cases in the app.
 5. **Dashboard tab** → pass-rate and resilience trends, latency percentiles, a ranked chart of error classes, and the crash log.
 
-> Prefer not to build it? Grab the APK from [**Releases**](https://github.com/dharmendra3840/AgentProbe/releases) and install it directly on any Android device.
+> Prefer not to build it? Download the latest APK from [**Releases**](https://github.com/dharmendra3840/AgentProbe/releases/latest) and open it on any Android phone. Each release is built by CI from a version tag (`.github/workflows/release.yml`), with a SHA-256 checksum beside it.
 
 To drive a **live** model instead of the scripted one, see [Using a real model](#using-a-real-model) below.
 
@@ -70,10 +75,13 @@ Eight injectors that can drop the network, return 500s and 429s, cut an SSE stre
 **3. Flakiness is a first-class verdict.**
 Every case reports `PASS`, `FAIL`, or **`FLAKY`**. And a case that was green and is now flaky counts as a **regression** — because a 2-of-3 pass rate is a bug that ships two thirds of the time.
 
-**4. Assertions about behaviour, not wording.**
+**4. Suites you can edit on the phone.**
+The golden suite is built in and read-only; duplicate it, or start a new suite, and add cases in the app with any of the 14 assertion types. A suite is plain JSON: **Copy JSON** in the app produces a file that `npm run eval:ci -- --suite <file>` gates in CI, with its own baseline.
+
+**5. Assertions about behaviour, not wording.**
 14 assertion types, most of them structural: `toolCallOrder([getWeather, saveNote])`, `maxIterations(3)`, `maxCostUsd(0.02)`, `errorTaxonomyIs(network)`. You can assert an agent *didn't* call a tool — which is how you test that it asks instead of guessing.
 
-**5. A CI gate that actually gates.**
+**6. A CI gate that actually gates.**
 `npm run eval:ci` runs 60 agent turns in under a second at **zero API cost** and exits non-zero if a previously passing case degrades.
 
 ---
@@ -111,6 +119,7 @@ Runs 20 cases × 3 repetitions against an in-process scripted model: no API spen
 
 ```bash
 npm run eval:ci -- --chaos brownout                # resilience under fault injection
+npm run eval:ci -- --suite evals/my-suite.json     # a suite built in the app (Copy JSON)
 MOCK_DETERMINISTIC=0 npm run eval:ci -- --reps 5   # go looking for flakes on purpose
 ```
 
@@ -225,6 +234,7 @@ Four chat toys would prove nothing. Network / read / write / pure covers every f
 | `npm run eval:baseline` | Record a baseline |
 | `npm run proxy` | Key-holding proxy for live models |
 | `npm run mock:server` | Standalone mock model server |
+| `git tag vX.Y.Z && git push origin vX.Y.Z` | Build and publish the APK as a GitHub release (the tag must match `app.json`'s version) |
 | `npm run web` | Run in a browser (SQLite via WebAssembly) — handy for a quick look without a device |
 
 ---
