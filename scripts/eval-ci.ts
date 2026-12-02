@@ -34,6 +34,8 @@ import { parseSuiteJson, SuiteFormatError } from '../src/core/evals/suite-io';
 import { GOLDEN_SUITE } from '../src/core/evals/suites/golden';
 import type { SuiteResult } from '../src/core/types';
 import { createMockStreamer } from '../server/mock/streamer';
+import { createJudge } from '../src/core/evals/judge';
+import { scriptedJudge } from '../src/core/evals/scripted-judge';
 import {
   FixtureWeatherProvider,
   InMemoryNoteStore,
@@ -157,6 +159,8 @@ async function main(): Promise<number> {
 
   const baseline = args.writeBaseline ? null : loadBaseline(BASELINE_PATH);
   const result = await runSuite({
+    // The mock model gets the scripted judge: deterministic and free, like the gate.
+    judge: createJudge(scriptedJudge),
     suite,
     runCase,
     baseline,

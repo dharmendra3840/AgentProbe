@@ -24,6 +24,7 @@ import type {
   SuiteResult,
 } from '../types';
 import { describeAssertion, evaluateAssertions, type JudgeFn } from './assertions';
+import { judgeCostUsd } from './judge';
 import { diffAgainstBaseline } from './baseline';
 
 export interface SuiteProgress {
@@ -170,6 +171,8 @@ export async function runSuite(params: RunSuiteParams): Promise<SuiteResult> {
 
   const durations = allRuns.map((run) => run.durationMs);
   const totalCostUsd = allRuns.reduce((sum, run) => sum + run.totalCostUsd, 0);
+  const gradingCostUsd = judgeCostUsd(allRuns);
+  const judged = allRuns.some((run) => run.spans.some((span) => span.type === 'judge'));
   const chaosProfileId = params.chaosProfileId ?? null;
   const chaosInjectors = params.chaosProfile
     ? params.chaosProfile.injectors.filter((entry) => entry.enabled && entry.probability > 0)
@@ -183,6 +186,7 @@ export async function runSuite(params: RunSuiteParams): Promise<SuiteResult> {
     endedAt: now(),
     chaosProfileId,
     ...(chaosInjectors && chaosInjectors.length ? { chaosInjectors } : {}),
+    ...(judged ? { judgeCostUsd: gradingCostUsd } : {}),
     passRate: caseResults.length ? passing / caseResults.length : 0,
     flakeRate: caseResults.length ? flaky / caseResults.length : 0,
     // Run-level rather than case-level: under 30% fault injection the

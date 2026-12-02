@@ -89,6 +89,18 @@ Breakers are per tool name, so one sick tool cannot disable the others.
 
 ---
 
+## FR-4.3 — LLM judge
+
+**The failure.** Some answers cannot be checked with a string match: "explains it cannot know tomorrow's weather" passes with a hundred wordings. Two easy mistakes make a judge worse than none: letting it see the agent's reasoning (it grades the argument, not the answer), and folding its cost into the agent's (a cost assertion then changes meaning when a judge is added).
+
+**The mechanism.** `llmJudge` sends the rubric and a transcript (question, tool calls with results or errors, final answer) to the proxy's `/v1/judge`. The proxy builds the request: a fixed grading prompt that treats the transcript as data, Claude Haiku 5.5, and structured outputs for `{ pass, score, reason }`. It checks `stop_reason` before reading the verdict, so a refusal or a cut-off answer is reported as "judge unavailable", never guessed. The score is clamped to 0–1 and compared with the assertion's threshold (default 0.7). An unreachable judge fails that one assertion, not the suite.
+
+Each call becomes a `judge` span on the run it graded, with its own cost. Suite results carry `judgeCostUsd` separately and the report shows it as its own row. With the scripted model the judge is a deterministic keyword match, so CI stays free and stable; golden case EC-01 carries a judge assertion so the path runs on every gate.
+
+**Evidence.** `judge.test.ts` (transcript, prompt, span and cost, threshold, failure path, scripted judge, the HTTP client's errors and timeout) and the `/v1/judge` tests in `proxy-app.test.ts` (request built server-side, clamped score, refusal reported, oversized or empty rubric rejected without an upstream call, token required).
+
+---
+
 ## FR-3.4 — Two-level timeouts
 
 **The failure.** A total-duration cap is correct for tool calls and *wrong* for streaming model calls. A legitimate turn with adaptive thinking can run for minutes; a total-duration cap kills good runs.
@@ -227,7 +239,7 @@ This is the failure mode the whole project is about. A number that looks authori
 Honest limits, so nobody has to discover them:
 
 - **The `everything` chaos profile averages 77%, not 100%** (65–85% across 80 runs). It corrupts tool *semantics* — malformed arguments, null payloads, stalled calls. No retry policy recovers from a tool that returns the wrong answer, and claiming otherwise would require weakening the injectors until the number looked good.
-- **`llmJudge` fails closed.** The assertion type is implemented and tested, but no judge is wired by default, so a suite using it reports `no judge configured` rather than silently passing.
+- **The offline judge is a keyword match, not a model.** It makes `llmJudge` assertions runnable in CI and with the scripted model, and says so on every verdict, but it only checks that the rubric's words appear. Judgement needs live mode.
 - **Sentry is not wired** (FR-7.3). Crashes are written to a local log with the active run ID, persisted across restarts, and listed on the Dashboard — enough on a device with no debugger attached, but there is no remote sink.
 - **A stopped suite is not a result.** Stopping a suite part-way shows the cases that finished, marked partial; it is not saved to history and cannot become the baseline. The interrupted repetition is discarded rather than scored, so pressing Stop cannot manufacture a regression.
 - **The offline queue is app-layer, not harness-layer.** `EC-16` therefore asserts a fast classified failure rather than a `queued` status, which is a documented deviation from the PRD's Appendix A.

@@ -340,6 +340,8 @@ export interface SuiteResult {
   resilienceScore: number | null;
   /** The injectors that could fire during the run (set whenever chaos was on). */
   chaosInjectors?: InjectorConfig[];
+  /** Spend on llmJudge calls, kept apart from the agent's `totalCostUsd` (FR-4.3). */
+  judgeCostUsd?: number;
   p50Ms: number;
   p95Ms: number;
   meanCostUsd: number;

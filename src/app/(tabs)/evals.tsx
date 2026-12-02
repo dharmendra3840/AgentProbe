@@ -397,6 +397,9 @@ function EvalsScreen() {
             <KeyValue label="p95 latency" value={formatDuration(result.p95Ms)} />
             <KeyValue label="Mean cost per run" value={formatUsd(result.meanCostUsd)} />
             <KeyValue label="Total cost" value={formatUsd(result.totalCostUsd)} />
+            {result.judgeCostUsd !== undefined ? (
+              <KeyValue label="Judge cost (separate)" value={formatUsd(result.judgeCostUsd)} />
+            ) : null}
           </Card>
 
           {baselineCard}

@@ -76,6 +76,9 @@ export function toMarkdown(result: SuiteResult): string {
   lines.push(`| p95 latency | ${Math.round(result.p95Ms)}ms |`);
   lines.push(`| Mean cost / run | ${formatUsd(result.meanCostUsd)} |`);
   lines.push(`| Total cost | ${formatUsd(result.totalCostUsd)} |`);
+  if (result.judgeCostUsd !== undefined) {
+    lines.push(`| Judge cost | ${formatUsd(result.judgeCostUsd)} (not in the total above) |`);
+  }
   lines.push('');
 
   lines.push('| Verdict | Case | Runs | Detail |');

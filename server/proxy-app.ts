@@ -19,7 +19,13 @@
  * Kept free of `serve()` so tests drive it through `app.fetch()`.
  */
 
+import Anthropic from '@anthropic-ai/sdk';
 import { Hono } from 'hono';
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import { z } from 'zod';
+
+import { JudgeTranscriptSchema, MAX_RUBRIC_CHARS } from '../src/core/evals/judge';
+import { createJudgeCaller, JudgeCallError } from './judge';
 
 export const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 const API_VERSION = '2023-06-01';
@@ -56,6 +62,11 @@ export interface ProxyOptions {
   /** Injectable for tests. */
   fetch?: typeof fetch;
 }
+
+const JudgeRequestSchema = z.object({
+  rubric: z.string().trim().min(1).max(MAX_RUBRIC_CHARS),
+  transcript: JudgeTranscriptSchema,
+});
 
 function errorBody(type: string, message: string) {
   return { error: { type, message } };
@@ -230,6 +241,74 @@ export function createProxyApp(options: ProxyOptions) {
         connection: 'keep-alive',
       },
     });
+  });
+
+  // Grades one transcript against a rubric (FR-4.3). The body carries only
+  // the rubric and the transcript; model, prompt and budget are fixed here.
+  const judge = options.apiKey
+    ? createJudgeCaller(
+        new Anthropic({
+          apiKey: options.apiKey,
+          ...(options.fetch ? { fetch: options.fetch } : {}),
+          // One verdict is cheap to redo; the app shows a judge failure as a
+          // failed assertion, so a short wait beats a long hang.
+          maxRetries: 2,
+          timeout: 60_000,
+        }),
+      )
+    : null;
+
+  app.post('/v1/judge', async (c) => {
+    if (!authorized(c.req.header('authorization'))) {
+      return c.json(
+        errorBody('authentication_error', 'Missing or wrong proxy token. Set it in the app under Settings.'),
+        401,
+      );
+    }
+    if (!judge) {
+      return c.json(errorBody('configuration_error', 'ANTHROPIC_API_KEY is not set on the proxy.'), 500);
+    }
+
+    const declared = Number(c.req.header('content-length') ?? 0);
+    if (declared > MAX_BODY_BYTES) {
+      return c.json(errorBody('invalid_request_error', 'Request body too large.'), 413);
+    }
+    let body: unknown;
+    try {
+      const raw = await c.req.text();
+      if (raw.length > MAX_BODY_BYTES) {
+        return c.json(errorBody('invalid_request_error', 'Request body too large.'), 413);
+      }
+      body = JSON.parse(raw);
+    } catch {
+      return c.json(errorBody('invalid_request_error', 'Request body is not valid JSON.'), 400);
+    }
+
+    const parsed = JudgeRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return c.json(
+        errorBody('invalid_request_error', `${issue.path.join('.') || 'body'}: ${issue.message}`),
+        400,
+      );
+    }
+
+    try {
+      const result = await judge(parsed.data.rubric, parsed.data.transcript);
+      return c.json(result);
+    } catch (err) {
+      if (err instanceof JudgeCallError) {
+        return c.json(errorBody('judge_error', err.message), err.status as 502);
+      }
+      if (err instanceof Anthropic.APIError) {
+        // Same status as upstream, so the app can tell a rate limit from an outage.
+        // 529 (overloaded) has no Hono type; 503 tells the app the same thing.
+        const upstream = err.status ?? 502;
+        const status = (upstream === 529 ? 503 : upstream) as ContentfulStatusCode;
+        return c.json(errorBody('upstream_error', err.message), status);
+      }
+      return c.json(errorBody('api_error', `Judge call failed: ${String(err)}`), 502);
+    }
   });
 
   return app;

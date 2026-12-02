@@ -154,6 +154,8 @@ The app offers the current models — Opus 5.5, Sonnet 5.5 and Haiku 5.5 — and
 
 The proxy is also where the key's limits are enforced, because a client cannot be trusted with them: a **shared token** (without one, anyone on your network can spend the key — the proxy warns at startup), a **model allowlist**, an **output-token cap**, a body-size limit, and a request **rebuilt from an allowlist of fields** rather than forwarded — so a modified client cannot add server tools that bill per use, or ask for a 128K completion on a model nobody approved.
 
+The proxy also serves `POST /v1/judge` for `llmJudge` assertions (FR-4.3). The app sends only a rubric and the run's transcript; the proxy builds the request itself (fixed prompt, Claude Haiku 5.5, structured outputs returning `{ pass, score, reason }`), so the route can grade and do nothing else. Judge spend is reported beside the agent's cost, never inside it.
+
 ---
 
 ## How it works
@@ -246,7 +248,7 @@ Stated plainly rather than left to be discovered. Full detail in [RELIABILITY.md
 
 - **The `everything` chaos profile averages 77%, not 100%** — it corrupts tool semantics, which no retry policy can recover from.
 - **The mock model cannot measure model quality.** It tests everything *around* the model — the SSE parser, turn-taking, retry sequencing, schema validation, idempotency, budgets. Live-model evaluation belongs in a nightly job, which isn't built.
-- **`llmJudge` fails closed** — implemented and tested, but no judge is wired by default, so a suite using it reports "no judge configured" rather than silently passing.
+- **The offline judge is a keyword match.** With the scripted model, `llmJudge` assertions are graded by a free, deterministic keyword judge (labelled "scripted" on every verdict). Real grading needs live mode, where the proxy's `/v1/judge` calls Haiku 5.5.
 - **No remote crash sink.** Crashes are written to a local log with the active run ID, kept across restarts, and listed on the Dashboard; Sentry is not connected.
 - **On-device evals use fixture tools.** The golden suite runs against the same in-memory notes and fixture weather as CI, rebuilt for every repetition — so it works offline, never writes test notes into your real ones, and measures the agent rather than the weather. Ad-hoc runs on the Agent tab use the real tools.
 - **History is bounded.** The newest 500 runs and 50 suite results are kept on the device; older ones are dropped.
