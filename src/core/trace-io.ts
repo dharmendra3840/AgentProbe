@@ -90,6 +90,7 @@ const runSchema = z.object({
   iterations: z.number().default(0),
   totalCostUsd: z.number().default(0),
   chaosProfileId: z.string().nullable().default(null),
+  replayOf: z.string().optional(),
   spans: z.array(spanSchema).max(5_000),
 });
 

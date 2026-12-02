@@ -58,7 +58,8 @@ export interface RunsState {
   /** The Agent tab's per-tool circuit breakers, as of the last change (FR-3.3). */
   breakers: BreakerSnapshot[];
 
-  startRun: (input: string) => Promise<Run | null>;
+  /** `replayOf` marks the run as a replay of that run (FR-2.6). */
+  startRun: (input: string, options?: { replayOf?: string }) => Promise<Run | null>;
   cancel: () => void;
   loadHistory: (filter?: RunStatus | null) => Promise<void>;
   refreshQueue: () => Promise<void>;
@@ -123,7 +124,7 @@ export const useRuns = create<RunsState>((set, get) => ({
   imported: {},
   breakers: [],
 
-  startRun: async (input: string) => {
+  startRun: async (input: string, options?: { replayOf?: string }) => {
     if (starting || get().isRunning || flushing) return null;
     starting = true;
 
@@ -175,6 +176,7 @@ export const useRuns = create<RunsState>((set, get) => ({
           config: createAgentConfig(settings),
           input,
           runId,
+          replayOf: options?.replayOf,
           transport: createTransport(settings),
           toolContext: createToolContext(),
           chaos: new ChaosEngine(findProfile(chaosProfileId)),

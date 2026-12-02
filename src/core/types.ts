@@ -145,6 +145,8 @@ export interface Run {
   iterations: number;
   totalCostUsd: number;
   chaosProfileId: string | null;
+  /** Set on a replay (FR-2.6): the id of the run it re-ran. */
+  replayOf?: string;
   spans: Span[];
 }
 

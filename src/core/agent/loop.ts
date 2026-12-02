@@ -50,6 +50,8 @@ export interface RunAgentParams {
    */
   breakers?: BreakerRegistry;
   runId?: string;
+  /** Marks the run as a replay of this run id (FR-2.6). */
+  replayOf?: string;
   signal?: AbortSignal;
   /** Fires on every tracer mutation — drives the live timeline. */
   onUpdate?: (run: Run) => void;
@@ -79,6 +81,7 @@ export async function runAgent(params: RunAgentParams): Promise<Run> {
     agentVersion: config.version,
     input,
     chaosProfileId: chaos.profileId,
+    replayOf: params.replayOf,
     now: params.now,
   });
   const unsubscribe = params.onUpdate ? tracer.subscribe(params.onUpdate) : undefined;

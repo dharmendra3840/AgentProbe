@@ -18,6 +18,7 @@ import { Share, Text, View } from 'react-native';
 
 import { BreakerPanel } from '@/components/breaker-panel';
 import { ErrorBoundary } from '@/components/error-boundary';
+import { ReplayDiff } from '@/components/replay-diff';
 import { SpanDetailSheet } from '@/components/span-detail';
 import { SpanTimeline } from '@/components/span-timeline';
 import { toast } from '@/components/ui/feedback';
@@ -44,7 +45,7 @@ import {
   useTheme,
 } from '@/constants/design';
 import { findProfile } from '@/core/chaos/engine';
-import { formatDuration, formatUsdDelta, formatWhen, plural } from '@/core/format';
+import { formatDuration, formatWhen, plural } from '@/core/format';
 import { formatUsd } from '@/core/pricing';
 import { summarizeBreakers } from '@/core/reliability/breaker-summary';
 import { ERROR_LABELS } from '@/core/taxonomy';
@@ -65,6 +66,11 @@ function TraceScreen() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedSpan, setSelectedSpan] = useState<Span | null>(null);
   const [replay, setReplay] = useState<Run | null>(null);
+  // When this run is itself a replay, the run it re-ran (FR-2.6).
+  const [original, setOriginal] = useState<Run | null>(null);
+  // The span sheet times a span from its own run's start, which differs
+  // between the two sides of a diff.
+  const [selectedRunStart, setSelectedRunStart] = useState<number | null>(null);
   const [replaying, setReplaying] = useState(false);
 
   const startRun = useRuns((state) => state.startRun);
@@ -85,6 +91,10 @@ function TraceScreen() {
         if (cancelled) return;
         setRun(loaded);
         setIsImported(Boolean(imported));
+        setReplay(null);
+        // A deleted original just means no diff, not a broken screen.
+        const source = loaded?.replayOf ? await getRun(loaded.replayOf).catch(() => null) : null;
+        if (!cancelled) setOriginal(source);
       } catch (err) {
         if (!cancelled) setLoadError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -120,7 +130,7 @@ function TraceScreen() {
     if (!run) return;
     setReplaying(true);
     try {
-      const result = await startRun(run.input);
+      const result = await startRun(run.input, { replayOf: run.id });
       if (result) {
         setReplay(result);
       } else {
@@ -212,6 +222,7 @@ function TraceScreen() {
             />
           ) : null}
           {isImported ? <Badge label="Imported" color={theme.info} icon="clipboard-outline" /> : null}
+          {run.replayOf ? <Badge label="Replay" color={theme.info} icon="refresh" /> : null}
         </View>
         <Text selectable style={[type.body, { color: theme.text }]}>
           {run.input}
@@ -352,98 +363,44 @@ function TraceScreen() {
         <Note>Replay is available once the run in progress has finished.</Note>
       ) : null}
 
+      {original && !replay ? (
+        <ReplayDiff
+          original={original}
+          replay={run}
+          title="Compared with the original"
+          openLabel="Open original"
+          onOpen={() => router.push(`/trace/${original.id}`)}
+          onSelectSpan={(span, side) => {
+            setSelectedRunStart(side.startedAt);
+            setSelectedSpan(span);
+          }}
+        />
+      ) : run.replayOf && !replay ? (
+        <Note>This run replays one that is no longer in history, so there is nothing to compare.</Note>
+      ) : null}
+
       {replay ? (
         <ReplayDiff
           original={run}
           replay={replay}
+          openLabel="Open replay"
           onOpen={() => router.push(`/trace/${replay.id}`)}
+          onSelectSpan={(span, side) => {
+            setSelectedRunStart(side.startedAt);
+            setSelectedSpan(span);
+          }}
         />
       ) : null}
 
       <SpanDetailSheet
         span={selectedSpan}
-        runStartedAt={run.startedAt}
-        onClose={() => setSelectedSpan(null)}
+        runStartedAt={selectedRunStart ?? run.startedAt}
+        onClose={() => {
+          setSelectedSpan(null);
+          setSelectedRunStart(null);
+        }}
       />
     </Screen>
-  );
-}
-
-/**
- * Side-by-side replay diff (FR-2.6). Compares the shape of the two runs, not
- * their text: identical prose with a different tool sequence is the interesting
- * regression, and identical tools with different wording usually is not.
- */
-function ReplayDiff({
-  original,
-  replay,
-  onOpen,
-}: {
-  original: Run;
-  replay: Run;
-  onOpen: () => void;
-}) {
-  const theme = useTheme();
-
-  const toolsOf = (run: Run) =>
-    run.spans
-      .filter((span) => span.type === 'tool_call')
-      .sort((a, b) => a.startedAt - b.startedAt)
-      .map((span) => span.name);
-
-  const before = toolsOf(original);
-  const after = toolsOf(replay);
-  const sameTools = before.join('>') === after.join('>');
-  const sameStatus = original.status === replay.status;
-  const costDelta = replay.totalCostUsd - original.totalCostUsd;
-  const describe = (names: string[]) => (names.length ? names.join(', ') : 'no tools');
-
-  return (
-    <>
-      <SectionHeader
-        action={
-          <Button label="Open replay" variant="ghost" size="sm" icon="open-outline" onPress={onOpen} />
-        }>
-        Replay diff
-      </SectionHeader>
-      <Card style={{ paddingVertical: space.sm }}>
-        <KeyValue
-          label="Status"
-          value={
-            sameStatus
-              ? `${STATUS_LABELS[replay.status]} (unchanged)`
-              : `${STATUS_LABELS[original.status]} → ${STATUS_LABELS[replay.status]}`
-          }
-          color={sameStatus ? theme.text : theme.warning}
-        />
-        <KeyValue
-          label="Tool sequence"
-          value={sameTools ? 'unchanged' : 'changed'}
-          color={sameTools ? theme.success : theme.danger}
-        />
-        <KeyValue label="Turns" value={`${original.iterations} → ${replay.iterations}`} />
-        <KeyValue
-          label="Duration"
-          value={`${formatDuration(original.durationMs)} → ${formatDuration(replay.durationMs)}`}
-        />
-        <KeyValue
-          label="Cost"
-          value={`${formatUsd(replay.totalCostUsd)} (${formatUsdDelta(costDelta)})`}
-          color={costDelta > 0.00005 ? theme.warning : theme.text}
-        />
-        {!sameTools ? (
-          <>
-            <Divider spacing={space.sm} />
-            <KeyValue label="Before" value={describe(before)} mono />
-            <KeyValue label="After" value={describe(after)} mono />
-            <Note tone="warn">
-              The agent took a different route for the same input. That is the non-determinism the
-              eval suite measures across repetitions.
-            </Note>
-          </>
-        ) : null}
-      </Card>
-    </>
   );
 }
 
