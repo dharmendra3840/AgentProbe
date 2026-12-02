@@ -119,6 +119,7 @@ Runs 20 cases × 3 repetitions against an in-process scripted model: no API spen
 
 ```bash
 npm run eval:ci -- --chaos brownout                # resilience under fault injection
+npm run eval:ci -- --chaos custom:http-500=0.3,slow-3g=10%   # your own mix (also editable in the Chaos tab)
 npm run eval:ci -- --suite evals/my-suite.json     # a suite built in the app (Copy JSON)
 MOCK_DETERMINISTIC=0 npm run eval:ci -- --reps 5   # go looking for flakes on purpose
 ```
@@ -246,7 +247,6 @@ Stated plainly rather than left to be discovered. Full detail in [RELIABILITY.md
 - **The `everything` chaos profile averages 77%, not 100%** — it corrupts tool semantics, which no retry policy can recover from.
 - **The mock model cannot measure model quality.** It tests everything *around* the model — the SSE parser, turn-taking, retry sequencing, schema validation, idempotency, budgets. Live-model evaluation belongs in a nightly job, which isn't built.
 - **`llmJudge` fails closed** — implemented and tested, but no judge is wired by default, so a suite using it reports "no judge configured" rather than silently passing.
-- **Chaos probabilities are six presets**, not per-injector sliders.
 - **No remote crash sink.** Crashes are written to a local log with the active run ID, kept across restarts, and listed on the Dashboard; Sentry is not connected.
 - **On-device evals use fixture tools.** The golden suite runs against the same in-memory notes and fixture weather as CI, rebuilt for every repetition — so it works offline, never writes test notes into your real ones, and measures the agent rather than the weather. Ad-hoc runs on the Agent tab use the real tools.
 - **History is bounded.** The newest 500 runs and 50 suite results are kept on the device; older ones are dropped.

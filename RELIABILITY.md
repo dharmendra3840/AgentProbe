@@ -224,7 +224,6 @@ Honest limits, so nobody has to discover them:
 
 - **The `everything` chaos profile averages 77%, not 100%** (65–85% across 80 runs). It corrupts tool *semantics* — malformed arguments, null payloads, stalled calls. No retry policy recovers from a tool that returns the wrong answer, and claiming otherwise would require weakening the injectors until the number looked good.
 - **`llmJudge` fails closed.** The assertion type is implemented and tested, but no judge is wired by default, so a suite using it reports `no judge configured` rather than silently passing.
-- **Chaos probabilities are preset, not per-injector sliders.** Six profiles cover the demo and the CI matrix; arbitrary per-injector tuning (FR-5.2) is not built.
 - **Sentry is not wired** (FR-7.3). Crashes are written to a local log with the active run ID, persisted across restarts, and listed on the Dashboard — enough on a device with no debugger attached, but there is no remote sink.
 - **A stopped suite is not a result.** Stopping a suite part-way shows the cases that finished, marked partial; it is not saved to history and cannot become the baseline. The interrupted repetition is discarded rather than scored, so pressing Stop cannot manufacture a regression.
 - **The offline queue is app-layer, not harness-layer.** `EC-16` therefore asserts a fast classified failure rather than a `queued` status, which is a documented deviation from the PRD's Appendix A.

@@ -8,6 +8,7 @@
 
 import { create } from 'zustand';
 
+import { findProfile } from '@/core/chaos/engine';
 import { createCaseRunner } from '@/core/evals/harness';
 import { toMarkdown } from '@/core/evals/report';
 import { runSuite as executeSuite, type SuiteProgress } from '@/core/evals/runner';
@@ -101,6 +102,7 @@ export const useEvals = create<EvalsState>((set, get) => ({
         runCase,
         baseline,
         chaosProfileId: settings.chaosProfileId,
+        chaosProfile: findProfile(settings.chaosProfileId),
         signal: controller.signal,
         onProgress: (progress) => set({ progress }),
       });

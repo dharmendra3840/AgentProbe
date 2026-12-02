@@ -14,7 +14,7 @@ import type { ColorValue } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useTheme } from '@/constants/design';
-import { findProfile } from '@/core/chaos/engine';
+import { resolveProfile } from '@/core/chaos/engine';
 import { useEvals } from '@/state/evals';
 import { useRuns } from '@/state/runs';
 import { useSettings } from '@/state/settings';
@@ -40,7 +40,9 @@ export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   const agentBusy = useRuns((state) => state.isRunning);
   const evalsBusy = useEvals((state) => state.isRunning);
-  const chaosActive = useSettings((state) => Boolean(findProfile(state.chaosProfileId)));
+  const chaosActive = useSettings((state) =>
+    Boolean(resolveProfile(state.chaosProfileId, state.customChaos)),
+  );
 
   return (
     <Tabs

@@ -48,12 +48,11 @@ import {
   type,
   useTheme,
 } from '@/constants/design';
-import { findProfile } from '@/core/chaos/engine';
 import { formatDuration, formatPercent, formatWhen, plural } from '@/core/format';
 import { MODEL_RATES, cacheHitRate, formatUsd } from '@/core/pricing';
 import type { Run, Span } from '@/core/types';
 import { useRuns } from '@/state/runs';
-import { useSettings } from '@/state/settings';
+import { useChaosProfile, useSettings } from '@/state/settings';
 
 const SUGGESTIONS: { label: string; prompt: string }[] = [
   {
@@ -115,7 +114,7 @@ function AgentScreen() {
     discardQueued,
     clearLive,
   } = useRuns();
-  const { chaosProfileId, useMockModel, model, hydrated } = useSettings();
+  const { useMockModel, model, hydrated } = useSettings();
 
   useEffect(() => {
     void refreshQueue();
@@ -132,7 +131,7 @@ function AgentScreen() {
     await startRun(text);
   }, [input, isRunning, startRun]);
 
-  const chaosProfile = findProfile(chaosProfileId);
+  const chaosProfile = useChaosProfile();
   const elapsedMs = useElapsedMs(liveRun, isRunning);
   const canRun = hydrated && !isRunning && input.trim().length > 0;
   const toolCalls = liveRun?.spans.filter((span) => span.type === 'tool_call').length ?? 0;

@@ -10,13 +10,20 @@
  *   npm run eval:ci -- --chaos brownout # resilience score under fault injection
  *   npm run eval:baseline               # record the current run as the baseline
  *   npm run eval:ci -- --suite my.json  # a suite exported from the app (own baseline)
+ *   npm run eval:ci -- --chaos custom:http-500=0.3,slow-3g=40%   # any fault mix
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 import { DEFAULT_AGENT } from '../src/core/agent/config';
-import { CHAOS_PROFILES, findProfile } from '../src/core/chaos/engine';
+import {
+  CHAOS_PROFILES,
+  CUSTOM_PROFILE_ID,
+  findProfile,
+  parseCustomSpec,
+  setCustomProbabilities,
+} from '../src/core/chaos/engine';
 import { IdempotencyStore } from '../src/core/reliability/idempotency';
 import { HttpModelTransport } from '../src/core/agent/transport';
 import { createCaseRunner } from '../src/core/evals/harness';
@@ -83,8 +90,22 @@ async function main(): Promise<number> {
   // An unknown profile id resolves to "no chaos" further down, while the report
   // would still be labelled with the name that was typed — so a typo prints a
   // perfect resilience score for a fault profile that never ran. Refuse it.
+  // `custom:<injector>=<probability>,...` sets the custom profile, then runs it
+  // under the id `custom` exactly as the app does.
+  if (args.chaos?.startsWith(`${CUSTOM_PROFILE_ID}:`)) {
+    try {
+      const custom = parseCustomSpec(args.chaos);
+      setCustomProbabilities(
+        Object.fromEntries(custom.injectors.map((entry) => [entry.id, entry.probability])),
+      );
+    } catch (err) {
+      console.error(`Bad --chaos value: ${err instanceof Error ? err.message : String(err)}`);
+      return 2;
+    }
+    args.chaos = CUSTOM_PROFILE_ID;
+  }
   if (args.chaos !== null && args.chaos !== 'none' && !findProfile(args.chaos)) {
-    const known = CHAOS_PROFILES.map((profile) => profile.id).join(', ');
+    const known = [...CHAOS_PROFILES.map((profile) => profile.id), `${CUSTOM_PROFILE_ID}:<injector>=<p>,...`].join(', ');
     console.error(`Unknown chaos profile "${args.chaos}". Known profiles: ${known}`);
     return 2;
   }
@@ -140,6 +161,7 @@ async function main(): Promise<number> {
     runCase,
     baseline,
     chaosProfileId: args.chaos,
+    chaosProfile: findProfile(args.chaos),
   });
 
   console.log('');

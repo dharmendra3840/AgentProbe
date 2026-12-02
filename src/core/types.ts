@@ -315,6 +315,8 @@ export interface SuiteResult {
   flakeRate: number;
   /** Only meaningful when chaos was active; null otherwise. */
   resilienceScore: number | null;
+  /** The injectors that could fire during the run (set whenever chaos was on). */
+  chaosInjectors?: InjectorConfig[];
   p50Ms: number;
   p95Ms: number;
   meanCostUsd: number;
