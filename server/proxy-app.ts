@@ -27,7 +27,8 @@ import { z } from 'zod';
 import { JudgeTranscriptSchema, MAX_RUBRIC_CHARS } from '../src/core/evals/judge';
 import { createJudgeCaller, JudgeCallError } from './judge';
 
-export const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
+export const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
+export const ANTHROPIC_URL = `${ANTHROPIC_BASE_URL}/v1/messages`;
 const API_VERSION = '2023-06-01';
 
 export const ALLOWED_MODELS = new Set([
@@ -56,7 +57,20 @@ const FORWARDED_FIELDS = [
 ] as const;
 
 export interface ProxyOptions {
+  /** Sent as `x-api-key`, the way api.anthropic.com expects it. */
   apiKey: string | undefined;
+  /**
+   * Sent as `Authorization: Bearer`, the way most Anthropic-compatible
+   * gateways expect it. Either credential is enough.
+   */
+  authToken?: string;
+  /** An Anthropic-compatible gateway to call instead of api.anthropic.com. */
+  baseUrl?: string;
+  /**
+   * Run every request on this model instead of the one the app asked for.
+   * The app still has to ask for an allowed model; only the upstream changes.
+   */
+  model?: string;
   /** When set, every model request must present it. */
   token?: string;
   /** Injectable for tests. */
@@ -141,8 +155,33 @@ export function sanitizeRequest(
   return { ok: true, payload };
 }
 
+/**
+ * Swaps in the operator's model. The app built `thinking` and
+ * `output_config` for the Claude model it asked for; another model may reject
+ * either with a 400, so they are dropped rather than guessed at.
+ */
+export function withModelOverride(
+  payload: Record<string, unknown>,
+  model: string | undefined,
+): Record<string, unknown> {
+  if (!model) return payload;
+  const { thinking: _thinking, output_config: _outputConfig, ...rest } = payload;
+  return { ...rest, model };
+}
+
+export function upstreamBaseUrl(baseUrl: string | undefined): string {
+  return (baseUrl?.trim() || ANTHROPIC_BASE_URL).replace(/\/+$/, '');
+}
+
 export function createProxyApp(options: ProxyOptions) {
   const upstreamFetch = options.fetch ?? fetch;
+  const baseUrl = upstreamBaseUrl(options.baseUrl);
+  const credentialed = Boolean(options.apiKey || options.authToken);
+  const credentialHeaders: Record<string, string> = options.apiKey
+    ? { 'x-api-key': options.apiKey }
+    : options.authToken
+      ? { authorization: `Bearer ${options.authToken}` }
+      : {};
   const app = new Hono();
 
   const authorized = (header: string | undefined) => {
@@ -159,7 +198,7 @@ export function createProxyApp(options: ProxyOptions) {
       mode: 'proxy',
       tokenRequired: Boolean(options.token),
       authorized: authorized(c.req.header('authorization')),
-      keyConfigured: Boolean(options.apiKey),
+      keyConfigured: credentialed,
     }),
   );
 
@@ -171,11 +210,11 @@ export function createProxyApp(options: ProxyOptions) {
       );
     }
 
-    if (!options.apiKey) {
+    if (!credentialed) {
       return c.json(
         errorBody(
           'configuration_error',
-          'ANTHROPIC_API_KEY is not set on the proxy. Start the mock server instead: npm run mock:server',
+          'Neither ANTHROPIC_API_KEY nor ANTHROPIC_AUTH_TOKEN is set on the proxy. Start the mock server instead: npm run mock:server',
         ),
         500,
       );
@@ -205,14 +244,14 @@ export function createProxyApp(options: ProxyOptions) {
 
     let upstream: Response;
     try {
-      upstream = await upstreamFetch(ANTHROPIC_URL, {
+      upstream = await upstreamFetch(`${baseUrl}/v1/messages`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          'x-api-key': options.apiKey,
+          ...credentialHeaders,
           'anthropic-version': API_VERSION,
         },
-        body: JSON.stringify(checked.payload),
+        body: JSON.stringify(withModelOverride(checked.payload, options.model)),
         // Stop billing for a stream the phone has already walked away from.
         signal: c.req.raw.signal,
       });
@@ -245,16 +284,20 @@ export function createProxyApp(options: ProxyOptions) {
 
   // Grades one transcript against a rubric (FR-4.3). The body carries only
   // the rubric and the transcript; model, prompt and budget are fixed here.
-  const judge = options.apiKey
+  const judge = credentialed
     ? createJudgeCaller(
         new Anthropic({
-          apiKey: options.apiKey,
+          // null, not undefined: undefined makes the SDK read the environment.
+          apiKey: options.apiKey ?? null,
+          authToken: options.apiKey ? null : (options.authToken ?? null),
+          baseURL: baseUrl,
           ...(options.fetch ? { fetch: options.fetch } : {}),
           // One verdict is cheap to redo; the app shows a judge failure as a
           // failed assertion, so a short wait beats a long hang.
           maxRetries: 2,
           timeout: 60_000,
         }),
+        options.model,
       )
     : null;
 
@@ -266,7 +309,10 @@ export function createProxyApp(options: ProxyOptions) {
       );
     }
     if (!judge) {
-      return c.json(errorBody('configuration_error', 'ANTHROPIC_API_KEY is not set on the proxy.'), 500);
+      return c.json(
+        errorBody('configuration_error', 'Neither ANTHROPIC_API_KEY nor ANTHROPIC_AUTH_TOKEN is set on the proxy.'),
+        500,
+      );
     }
 
     const declared = Number(c.req.header('content-length') ?? 0);

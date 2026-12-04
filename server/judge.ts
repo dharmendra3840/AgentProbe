@@ -18,6 +18,7 @@ import {
   type JudgeResult,
   type JudgeTranscript,
 } from '../src/core/evals/judge';
+import type { ModelId } from '../src/core/types';
 
 /**
  * Room for the judge's adaptive thinking plus a one-line verdict. Hitting it
@@ -35,17 +36,37 @@ export class JudgeCallError extends Error {
   }
 }
 
-export function createJudgeCaller(client: Anthropic) {
+/**
+ * Without structured outputs the shape is asked for in words instead, for a
+ * model behind a gateway that may not support `output_config.format`.
+ */
+const PLAIN_JSON_INSTRUCTION =
+  'Reply with only a JSON object and no other text: {"pass": boolean, "score": number from 0 to 1, "reason": string}.';
+
+/** The first {...} in a reply, so a code fence or a preamble does not sink it. */
+export function jsonObjectIn(text: string): string {
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  return start >= 0 && end > start ? text.slice(start, end + 1) : text;
+}
+
+/**
+ * @param model Grade with this model instead of the Claude judge. Structured
+ *   outputs are a Claude feature, so another model is asked for JSON in the
+ *   prompt and its reply is validated against the same schema.
+ */
+export function createJudgeCaller(client: Anthropic, model?: string) {
   const format = zodOutputFormat(JudgeVerdictSchema);
+  const judgeModel = model ?? JUDGE_MODEL;
   return async (rubric: string, transcript: JudgeTranscript): Promise<JudgeResult> => {
     // create(), not parse(): parse() reads the text before the stop reason can
     // be checked, so a refusal surfaced as an unreadable JSON error.
     const response = await client.messages.create({
-      model: JUDGE_MODEL,
+      model: judgeModel,
       max_tokens: JUDGE_MAX_TOKENS,
-      system: JUDGE_SYSTEM,
+      system: model ? `${JUDGE_SYSTEM}\n${PLAIN_JSON_INSTRUCTION}` : JUDGE_SYSTEM,
       messages: [{ role: 'user', content: judgePrompt(rubric, transcript) }],
-      output_config: { format },
+      ...(model ? {} : { output_config: { format } }),
     });
 
     // Check why it stopped before reading the content: a refusal or a cut-off
@@ -64,7 +85,7 @@ export function createJudgeCaller(client: Anthropic) {
       .join('');
     let parsed: ReturnType<typeof format.parse>;
     try {
-      parsed = format.parse(text);
+      parsed = format.parse(model ? jsonObjectIn(text) : text);
     } catch {
       throw new JudgeCallError('The judge returned no verdict in the expected shape.', 502);
     }
@@ -72,7 +93,9 @@ export function createJudgeCaller(client: Anthropic) {
     const usage = response.usage;
     return {
       verdict: normalizeVerdict(parsed),
-      model: JUDGE_MODEL,
+      // Another model is outside ModelId; pricing then reports no cost for it,
+      // the same as a turn the SSE parser reads from such a model.
+      model: judgeModel as ModelId,
       usage: {
         inputTokens: usage.input_tokens,
         outputTokens: usage.output_tokens,

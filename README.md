@@ -156,6 +156,20 @@ The proxy is also where the key's limits are enforced, because a client cannot b
 
 The proxy also serves `POST /v1/judge` for `llmJudge` assertions (FR-4.3). The app sends only a rubric and the run's transcript; the proxy builds the request itself (fixed prompt, Claude Haiku 5.5, structured outputs returning `{ pass, score, reason }`), so the route can grade and do nothing else. Judge spend is reported beside the agent's cost, never inside it.
 
+### Through an Anthropic-compatible gateway
+
+The proxy can call a gateway that speaks the Messages API instead of api.anthropic.com, and run every request on a model of your choice:
+
+```bash
+export ANTHROPIC_BASE_URL=https://gateway.example/api   # the gateway's Anthropic-compatible base URL
+export ANTHROPIC_AUTH_TOKEN=...                          # sent as Authorization: Bearer
+export PROXY_MODEL=some-model-id                         # optional: replaces the model the app asked for
+export PROXY_TOKEN=pick-a-long-random-string
+npm run proxy
+```
+
+The app still asks for a Claude model, so the allowlist and every other limit apply unchanged; only the upstream model is swapped. With `PROXY_MODEL` set, the Claude-only `thinking` and `output_config` fields are dropped, and the judge asks for its JSON verdict in the prompt and validates it against the same schema instead of using structured outputs. Cost figures in the app use Claude pricing, so they read $0 or wrong for another model. A gateway sees every prompt and answer: send it test data only.
+
 ---
 
 ## How it works

@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { ANTHROPIC_URL, MAX_BODY_BYTES, MAX_OUTPUT_TOKENS, createProxyApp, sanitizeRequest } from './proxy-app';
+import {
+  ANTHROPIC_URL,
+  MAX_BODY_BYTES,
+  MAX_OUTPUT_TOKENS,
+  createProxyApp,
+  sanitizeRequest,
+  withModelOverride,
+} from './proxy-app';
 
 const validBody = (patch: Record<string, unknown> = {}) => ({
   model: 'claude-opus-5-5',
@@ -125,6 +132,62 @@ describe('createProxyApp', () => {
   });
 });
 
+describe('Anthropic-compatible gateway', () => {
+  it('calls the configured base URL with a bearer token instead of x-api-key', async () => {
+    const upstream = upstreamStub();
+    const app = createProxyApp({
+      apiKey: undefined,
+      authToken: 'coa_test',
+      baseUrl: 'https://gateway.example/api/',
+      fetch: upstream as unknown as typeof fetch,
+    });
+
+    const response = await post(app, validBody());
+    expect(response.status).toBe(200);
+    const [url, init] = upstream.mock.calls[0];
+    expect(url).toBe('https://gateway.example/api/v1/messages');
+    const headers = init.headers as Record<string, string>;
+    expect(headers.authorization).toBe('Bearer coa_test');
+    expect(headers['x-api-key']).toBeUndefined();
+    expect(await response.text()).not.toContain('coa_test');
+  });
+
+  it('counts a bearer token as a configured credential on /health', async () => {
+    const app = createProxyApp({ apiKey: undefined, authToken: 'coa_test' });
+    const health = await (await app.fetch(new Request('http://proxy.local/health'))).json();
+    expect(health.keyConfigured).toBe(true);
+  });
+
+  it('swaps in the operator model and drops the Claude-only fields', async () => {
+    const upstream = upstreamStub();
+    const app = createProxyApp({
+      apiKey: 'k',
+      model: 'deepseek-v4-1-flash-1017',
+      fetch: upstream as unknown as typeof fetch,
+    });
+
+    await post(app, validBody());
+    const sent = JSON.parse(String(upstream.mock.calls[0][1].body));
+    expect(sent.model).toBe('deepseek-v4-1-flash-1017');
+    expect(sent.thinking).toBeUndefined();
+    expect(sent.output_config).toBeUndefined();
+    expect(sent.tools).toHaveLength(1);
+    expect(sent.messages).toEqual([{ role: 'user', content: 'hi' }]);
+  });
+
+  it('still refuses a model the app should never ask for', async () => {
+    const upstream = upstreamStub();
+    const app = createProxyApp({ apiKey: 'k', model: 'deepseek-v4-1-flash-1017', fetch: upstream as unknown as typeof fetch });
+    expect((await post(app, validBody({ model: 'claude-mythos-5-2' }))).status).toBe(400);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('leaves the request alone when no model is configured', () => {
+    const payload = { model: 'claude-opus-5-5', thinking: { type: 'adaptive' } };
+    expect(withModelOverride(payload, undefined)).toBe(payload);
+  });
+});
+
 describe('POST /v1/judge', () => {
   const transcript = {
     input: 'Should I carry an umbrella in Delhi?',
@@ -184,6 +247,33 @@ describe('POST /v1/judge', () => {
     expect(sent.output_config.format.type).toBe('json_schema');
     expect(sent.messages[0].content).toContain('<rubric>\nSays whether to carry an umbrella.\n</rubric>');
     expect(sent.tools).toBeUndefined();
+  });
+
+  it('grades with the operator model, asking for JSON in words instead of structured outputs', async () => {
+    const upstream = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      messageResponse('Here is my verdict:\n```json\n{"pass":false,"score":0.2,"reason":"No umbrella advice."}\n```', {
+        model: 'deepseek-v4-1-flash-1017',
+      }),
+    );
+    const app = createProxyApp({
+      apiKey: undefined,
+      authToken: 'coa_test',
+      baseUrl: 'https://gateway.example/api',
+      model: 'deepseek-v4-1-flash-1017',
+      fetch: upstream as unknown as typeof fetch,
+    });
+    const res = await postJudge(app, judgeBody());
+    expect(res.status).toBe(200);
+    const result = await res.json();
+    expect(result.verdict).toEqual({ pass: false, score: 0.2, reason: 'No umbrella advice.' });
+    expect(result.model).toBe('deepseek-v4-1-flash-1017');
+
+    const [url, init] = upstream.mock.calls[0];
+    expect(String(url)).toBe('https://gateway.example/api/v1/messages');
+    const sent = JSON.parse(String(init?.body));
+    expect(sent.model).toBe('deepseek-v4-1-flash-1017');
+    expect(sent.output_config).toBeUndefined();
+    expect(sent.system).toMatch(/only a JSON object/);
   });
 
   it('clamps an out-of-range score', async () => {
