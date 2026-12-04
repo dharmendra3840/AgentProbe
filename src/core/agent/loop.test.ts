@@ -184,6 +184,25 @@ describe('runAgent — retry and fallback', () => {
     expect(transport.calls).toEqual(['claude-opus-5-5']);
   });
 
+  it('ends a provider content-filter block as a refusal, without retrying or falling back', async () => {
+    const transport = new ScriptedTransport(
+      () => new AgentError('refusal', 'Model request failed (400): content_filtered'),
+    );
+
+    const run = await runAgent({
+      config: config(),
+      input: 'hello',
+      transport,
+      toolContext: context(),
+      sleep: async () => {},
+    });
+
+    expect(run.status).toBe('failed');
+    expect(run.stopReason).toBe('refusal');
+    expect(run.refusalCategory).toBe('content_filter');
+    expect(transport.calls).toEqual(['claude-opus-5-5']);
+  });
+
   it('fails the run when every rung of the ladder is down', async () => {
     const transport = new ScriptedTransport(() => new AgentError('network', 'all down'));
 

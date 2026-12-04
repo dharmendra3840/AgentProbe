@@ -193,6 +193,16 @@ export async function runAgent(params: RunAgentParams): Promise<Run> {
     const aborted =
       agentError.taxonomy === 'loop_limit' || agentError.taxonomy === 'budget_exceeded';
 
+    // A provider's content filter blocking the prompt ends the run the same
+    // way a model's own refusal does, so traces and evals read it as one.
+    if (agentError.taxonomy === 'refusal') {
+      return tracer.finish('failed', {
+        stopReason: 'refusal',
+        refusalCategory: 'content_filter',
+        output: outputParts.join('\n\n'),
+      });
+    }
+
     return tracer.finish(aborted ? 'aborted' : 'failed', {
       output: outputParts.join('\n\n'),
     });

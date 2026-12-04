@@ -17,7 +17,7 @@
 import { ChaosEngine } from '../chaos/engine';
 import { supportsAdaptiveThinking } from '../pricing';
 import { IdleWatchdog } from '../reliability/timeout';
-import { AgentError, CancelledError, classifyStatus, isCancellation } from '../taxonomy';
+import { AgentError, CancelledError, classifyResponse, isCancellation } from '../taxonomy';
 import type { EffortLevel, Message, ModelId, ModelTurn } from '../types';
 import { MessageAccumulator, SseParser, type AccumulatorCallbacks } from './sse';
 import type { WireTool } from './tools';
@@ -212,7 +212,7 @@ export class HttpModelTransport implements ModelTransport {
         let detail = '';
         for await (const chunk of response.chunks) detail += chunk;
         throw new AgentError(
-          classifyStatus(response.status),
+          classifyResponse(response.status, detail),
           `Model request failed (${response.status}): ${detail.slice(0, 300)}`,
           {
             status: response.status,
