@@ -2,7 +2,7 @@
   "expo": {
     "name": "AgentProbe",
     "slug": "agentprobe",
-    "version": "1.2.0",
+    "version": "1.2.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "agentprobe",
@@ -25,7 +25,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.emergent.agentprobe",
-      "versionCode": 3
+      "versionCode": 4
     },
     "web": {
       "output": "single",

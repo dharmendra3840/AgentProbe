@@ -1,7 +1,7 @@
 {
   "name": "agentprobe",
   "main": "expo-router/entry",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
     "@expo-google-fonts/ibm-plex-mono": "^0.4.2",
