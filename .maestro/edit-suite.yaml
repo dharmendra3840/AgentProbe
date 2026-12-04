@@ -23,9 +23,16 @@ appId: com.emergent.agentprobe
 - assertVisible: "Maestro check seven times six"
 - tapOn:
     id: "save-case-header"
-# The duplicate of golden numbers its next case EC-21.
+# The save landed: the header count went from 20 to 21. Checked before any
+# scrolling, so a failure here means the save, not the scroll.
+- extendedWaitUntil:
+    visible: "21 cases"
+    timeout: 15000
+# The duplicate of golden numbers its next case EC-21, at the end of the list.
+# A slow emulator can need more than the default 20s to scroll there.
 - scrollUntilVisible:
     element:
       id: "case-row-EC-21"
     direction: DOWN
+    timeout: 60000
 - assertVisible: ".*Maestro check seven times six.*"
