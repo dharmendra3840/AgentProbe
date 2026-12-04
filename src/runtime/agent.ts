@@ -14,6 +14,7 @@ import { HttpModelTransport, type ModelTransport } from '@/core/agent/transport'
 import type { ToolContext } from '@/core/agent/tools';
 import { IdempotencyStore } from '@/core/reliability/idempotency';
 import type { AgentConfig, EffortLevel, ModelId } from '@/core/types';
+import { fallbackLadder, type UpstreamModel } from '@/core/upstream';
 
 import {
   FixtureWeatherProvider,
@@ -31,6 +32,8 @@ export interface RuntimeSettings {
   useMockModel: boolean;
   model: ModelId;
   effort: EffortLevel;
+  /** What the proxy really runs, when it swaps the model (live only). */
+  upstream?: UpstreamModel | null;
 }
 
 // Shared across runs on purpose: geocoding results and note storage are app
@@ -104,6 +107,9 @@ export function createAgentConfig(settings: RuntimeSettings): AgentConfig {
     ...DEFAULT_AGENT,
     model: settings.model,
     effort: settings.effort,
-    fallbackModels: fallbacksFor(settings.model),
+    fallbackModels: fallbackLadder(
+      fallbacksFor(settings.model),
+      settings.useMockModel ? null : settings.upstream,
+    ) as ModelId[],
   };
 }

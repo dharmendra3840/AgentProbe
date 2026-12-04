@@ -166,11 +166,22 @@ The proxy can call a gateway that speaks the Messages API instead of api.anthrop
 export ANTHROPIC_BASE_URL=https://gateway.example/api   # the gateway's Anthropic-compatible base URL
 export ANTHROPIC_AUTH_TOKEN=...                          # sent as Authorization: Bearer
 export PROXY_MODEL=some-model-id                         # optional: replaces the model the app asked for
+export PROXY_MODEL_PRICE=0.14,0.28                       # optional: its USD per million input,output tokens
+export PROXY_JUDGE_MODEL=another-model-id                # optional: grade llmJudge with a different model
 export PROXY_TOKEN=pick-a-long-random-string
 npm run proxy
 ```
 
-The app still asks for a Claude model, so the allowlist and every other limit apply unchanged; only the upstream model is swapped. With `PROXY_MODEL` set, the Claude-only `thinking` and `output_config` fields are dropped, and the judge asks for its JSON verdict in the prompt and validates it against the same schema instead of using structured outputs. Cost figures in the app use Claude pricing, so they read $0 or wrong for another model. A gateway sees every prompt and answer: send it test data only.
+The app still asks for a Claude model, so the allowlist and every other limit apply unchanged; only the upstream model is swapped. The proxy tells the app what it really runs (in `/health`, to token holders only), and the app refreshes that before every live run, so nothing it reports describes a model that did not run:
+
+- **Label.** The Agent screen and Settings name the swapped-in model, and Settings says the Claude choice does not apply.
+- **Cost.** With `PROXY_MODEL_PRICE`, costs are real. Without it they read **unpriced**, never $0: a partial sum is not a cost.
+- **Budget cap.** An unpriced model is charged against the cap at Claude Opus 5 rates, the dearest known. The cap trips early instead of never; set a price to make it exact.
+- **Fallback ladder.** Off. Every rung would be the same model, so "falling back" would retry an outage on the model that is down and record a switch that never happened. Retries still run.
+- **Request shape.** `thinking`, `output_config` and `strict` on tools are dropped, since another model may reject them. The app's Zod check on every tool input still applies. The judge asks for its JSON verdict in the prompt and validates it against the same schema.
+- **Judge.** Without `PROXY_JUDGE_MODEL` the model grades its own answers, and the proxy says so at startup.
+
+A gateway sees every prompt and answer: send it test data only. Per-minute rate limits are common on gateways; the app waits out a `retry-after` of up to 60s and stops at once if asked to wait longer.
 
 ---
 

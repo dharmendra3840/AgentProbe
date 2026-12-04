@@ -7,7 +7,7 @@
  * one red case under a green pass-rate headline is a summary that gets skimmed.
  */
 
-import { formatUsd } from '../pricing';
+import { formatCost } from '../pricing';
 import { ERROR_LABELS } from '../taxonomy';
 import type { CaseResult, DiffVerdict, ErrorClass, SuiteResult } from '../types';
 import { sortByDiffSeverity } from './baseline';
@@ -74,10 +74,10 @@ export function toMarkdown(result: SuiteResult): string {
   }
   lines.push(`| p50 latency | ${Math.round(result.p50Ms)}ms |`);
   lines.push(`| p95 latency | ${Math.round(result.p95Ms)}ms |`);
-  lines.push(`| Mean cost / run | ${formatUsd(result.meanCostUsd)} |`);
-  lines.push(`| Total cost | ${formatUsd(result.totalCostUsd)} |`);
+  lines.push(`| Mean cost / run | ${formatCost(result.meanCostUsd, result.unpriced)} |`);
+  lines.push(`| Total cost | ${formatCost(result.totalCostUsd, result.unpriced)} |`);
   if (result.judgeCostUsd !== undefined) {
-    lines.push(`| Judge cost | ${formatUsd(result.judgeCostUsd)} (not in the total above) |`);
+    lines.push(`| Judge cost | ${formatCost(result.judgeCostUsd, result.judgeUnpriced)} (not in the total above) |`);
   }
   lines.push('');
 
@@ -139,7 +139,7 @@ export function toConsoleSummary(result: SuiteResult): string {
       (result.resilienceScore !== null
         ? `resilience ${percent(result.resilienceScore)} · `
         : '') +
-      `p95 ${Math.round(result.p95Ms)}ms · ${formatUsd(result.totalCostUsd)}`,
+      `p95 ${Math.round(result.p95Ms)}ms · ${formatCost(result.totalCostUsd, result.unpriced)}`,
   );
 
   return lines.join('\n');

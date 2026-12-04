@@ -35,6 +35,7 @@ import { radius, space, type, useTheme } from '@/constants/design';
 import { plural } from '@/core/format';
 import { MODEL_RATES } from '@/core/pricing';
 import type { EffortLevel, ModelId } from '@/core/types';
+import { describeUpstream, parseUpstream, type UpstreamModel } from '@/core/upstream';
 import { clearNotes, countNotes } from '@/runtime/db';
 import {
   DEFAULT_SETTINGS,
@@ -48,7 +49,7 @@ import {
 type ProbeState =
   | { status: 'idle' }
   | { status: 'checking' }
-  | { status: 'ok'; detail: string }
+  | { status: 'ok'; detail: string; upstream?: UpstreamModel | null }
   | { status: 'error'; detail: string };
 
 const PROBE_TIMEOUT_MS = 6_000;
@@ -78,6 +79,7 @@ async function probeProxy(baseUrl: string, token: string): Promise<ProbeState> {
       tokenRequired?: boolean;
       authorized?: boolean;
     };
+    const upstream = parseUpstream(body);
     if (body.mode === 'mock') {
       return { status: 'ok', detail: 'Reached the mock model server. Runs through it are free.' };
     }
@@ -93,11 +95,12 @@ async function probeProxy(baseUrl: string, token: string): Promise<ProbeState> {
       return {
         status: 'error',
         detail:
-          'Reached the proxy, but it has no API key. Set ANTHROPIC_API_KEY where the proxy runs and restart it.',
+          'Reached the proxy, but it has no credential. Set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN for a gateway) where the proxy runs and restart it.',
       };
     }
     return {
       status: 'ok',
+      upstream,
       detail: body.tokenRequired
         ? 'Reached the proxy, the token is accepted, and it has an API key configured.'
         : 'Reached the proxy and it has an API key — but it has no PROXY_TOKEN, so anyone on your network can use it.',
@@ -119,6 +122,8 @@ function SettingsScreen() {
   const router = useRouter();
   const { baseUrl, proxyToken, useMockModel, model, effort, persistError, set, reset } =
     useSettings();
+  const upstream = useSettings((state) => state.upstream);
+  const setUpstream = useSettings((state) => state.setUpstream);
   const [tokenDraft, setTokenDraft] = useState(proxyToken);
 
   const [urlDraft, setUrlDraft] = useState(baseUrl);
@@ -157,7 +162,10 @@ function SettingsScreen() {
     // Test what is typed, and keep it: testing a token you then lose is worse
     // than saving one that does not work yet.
     if (tokenDraft.trim() !== proxyToken) set('proxyToken', tokenDraft.trim());
-    setProbe(await probeProxy(draftUrl, tokenDraft.trim()));
+    const result = await probeProxy(draftUrl, tokenDraft.trim());
+    // A successful check is also the freshest word on what the proxy runs.
+    if (result.status === 'ok' && draftUrl === baseUrl) setUpstream(result.upstream ?? null);
+    setProbe(result);
   };
 
   const deleteNotes = async () => {
@@ -318,6 +326,11 @@ function SettingsScreen() {
               </View>
 
               {probe.status === 'ok' ? <Note tone="success">{probe.detail}</Note> : null}
+              {probe.status === 'ok' && probe.upstream ? (
+                <Note tone="warn" title="The proxy picks the model">
+                  {describeUpstream(probe.upstream)}
+                </Note>
+              ) : null}
               {probe.status === 'error' ? <Note tone="danger">{probe.detail}</Note> : null}
 
               <Text style={[type.caption, { color: theme.textFaint }]}>
@@ -330,6 +343,12 @@ function SettingsScreen() {
             </Card>
 
             <SectionHeader>Model and effort</SectionHeader>
+            {upstream ? (
+              <Note tone="warn" title={`Runs use ${upstream.model}`}>
+                The proxy replaces the model chosen here, so this choice and the effort setting do
+                not apply until it stops doing so.
+              </Note>
+            ) : null}
             <Card>
               <View accessibilityRole="radiogroup" accessibilityLabel="Model">
                 {MODEL_IDS.map((id: ModelId, index) => (

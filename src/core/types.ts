@@ -104,6 +104,8 @@ export interface Span {
   model?: ModelId;
   usage?: Usage;
   costUsd?: number;
+  /** The model has no known price, so costUsd (0) is not its cost. */
+  unpriced?: boolean;
   /** Which chaos injector fired on this span, if any. */
   chaosInjected?: string | null;
   /** Tool calls only: the per-tool circuit breaker after this call (FR-3.3). */
@@ -144,6 +146,8 @@ export interface Run {
   durationMs: number;
   iterations: number;
   totalCostUsd: number;
+  /** Some model call in the run has no known price; totalCostUsd leaves it out. */
+  unpriced?: boolean;
   chaosProfileId: string | null;
   /** Set on a replay (FR-2.6): the id of the run it re-ran. */
   replayOf?: string;
@@ -157,7 +161,14 @@ export interface Run {
 export interface RetryPolicy {
   maxAttempts: number;
   baseDelayMs: number;
+  /** Cap on our own backoff. */
   maxDelayMs: number;
+  /**
+   * Longest server-requested wait (`retry-after`) that is honoured. A longer
+   * one ends the retries at once: retrying sooner than told only earns another
+   * 429, and waiting longer would wedge the run. Default 60s.
+   */
+  maxRetryAfterMs?: number;
 }
 
 export interface AgentConfig {
@@ -342,10 +353,14 @@ export interface SuiteResult {
   chaosInjectors?: InjectorConfig[];
   /** Spend on llmJudge calls, kept apart from the agent's `totalCostUsd` (FR-4.3). */
   judgeCostUsd?: number;
+  /** Some judge call had no known price; judgeCostUsd leaves it out. */
+  judgeUnpriced?: boolean;
   p50Ms: number;
   p95Ms: number;
   meanCostUsd: number;
   totalCostUsd: number;
+  /** Some run had an unpriced model call; the cost figures leave it out. */
+  unpriced?: boolean;
   cases: CaseResult[];
   baselineDiff?: Record<string, DiffVerdict>;
   errorCounts: Record<ErrorClass, number>;

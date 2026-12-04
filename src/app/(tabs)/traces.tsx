@@ -30,7 +30,7 @@ import {
 } from '@/components/ui/primitives';
 import { STATUS_LABELS, space, statusColor, type, useTheme } from '@/constants/design';
 import { formatDuration, formatWhen, plural } from '@/core/format';
-import { formatUsd } from '@/core/pricing';
+import { formatCost } from '@/core/pricing';
 import { parseRunExport, TraceImportError } from '@/core/trace-io';
 import type { Run, RunStatus } from '@/core/types';
 import { MAX_STORED_RUNS, clearRuns } from '@/runtime/db';
@@ -244,7 +244,7 @@ function RunRow({ run, onPress }: { run: Run; onPress: () => void }) {
 
           <Text style={[type.caption, { color: theme.textFaint, fontVariant: ['tabular-nums'] }]}>
             {formatWhen(run.startedAt)} · {formatDuration(run.durationMs)} ·{' '}
-            {formatUsd(run.totalCostUsd)} · {plural(run.spans.length, 'span')}
+            {formatCost(run.totalCostUsd, run.unpriced)} · {plural(run.spans.length, 'span')}
           </Text>
 
           <View style={{ flexDirection: 'row', gap: space.xs, flexWrap: 'wrap' }}>

@@ -56,7 +56,7 @@ That string is chosen for a reason: "Invalid input" produces another invalid cal
 
 **The mechanism.** `delay = random(0, min(cap, base × 2^attempt))` — *full* jitter, not "exponential plus a little randomness". A `random()` of 0 yields a delay of 0; the distribution decorrelates clients instead of merely perturbing them.
 
-A `retry-after` header wins over our own backoff — it is a server instruction, not a suggestion — clamped to `maxDelayMs` so a hostile value cannot wedge the app.
+A `retry-after` header wins over our own backoff — it is a server instruction, not a suggestion — and is honoured in full up to `maxRetryAfterMs` (60s). A longer request ends the retries at once, as does one that would outlast the run's deadline: retrying sooner than told is a guaranteed 429 that also spends the limit. (It used to be clamped to the 8s backoff cap. Against a gateway asking for 33s that turned every retry into another 429; the fake fallback ladder hid it by spending nine attempts, and removing the ladder exposed it.)
 
 **Evidence.** `retry.test.ts` asserts full jitter explicitly:
 
@@ -66,7 +66,7 @@ A `retry-after` header wins over our own backoff — it is a server instruction,
 expect(computeBackoffMs(2, { ...policy, random: () => 0 })).toBe(0);
 ```
 
-Also asserted: `retry-after` clamping at 86,400s → `maxDelayMs`, and that non-retryable taxonomies are attempted exactly once.
+Also asserted: a 33s `retry-after` is waited in full, an 86,400s one is clamped to `maxRetryAfterMs` and ends the retries without a second attempt, and non-retryable taxonomies are attempted exactly once.
 
 ---
 

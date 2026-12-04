@@ -20,7 +20,7 @@
 
 import { z } from 'zod';
 
-import { computeCostUsd } from '../pricing';
+import { computeCostUsd, isPriced } from '../pricing';
 import type { ModelId, Run, Span, Usage } from '../types';
 import type { JudgeFn, JudgeVerdict } from './assertions';
 
@@ -173,6 +173,7 @@ export function createJudge(client: JudgeClient, now: () => number = Date.now): 
         model: result.model,
         usage: result.usage,
         costUsd: result.model && result.usage ? computeCostUsd(result.model, result.usage) : 0,
+        ...(result.model && result.usage && !isPriced(result.model) ? { unpriced: true } : {}),
         response: result.verdict,
       };
       run.spans.push(span);

@@ -46,7 +46,7 @@ import {
 } from '@/constants/design';
 import { findProfile } from '@/core/chaos/engine';
 import { formatDuration, formatWhen, plural } from '@/core/format';
-import { formatUsd } from '@/core/pricing';
+import { formatCost } from '@/core/pricing';
 import { summarizeBreakers } from '@/core/reliability/breaker-summary';
 import { ERROR_LABELS } from '@/core/taxonomy';
 import { serializeRun } from '@/core/trace-io';
@@ -234,7 +234,7 @@ function TraceScreen() {
 
       <StatRow style={{ marginTop: space.sm }}>
         <StatTile label="Duration" value={formatDuration(run.durationMs)} />
-        <StatTile label="Cost" value={formatUsd(run.totalCostUsd)} />
+        <StatTile label="Cost" value={formatCost(run.totalCostUsd, run.unpriced)} />
       </StatRow>
       <StatRow style={{ marginTop: space.sm }}>
         <StatTile label="Turns" value={String(run.iterations)} />

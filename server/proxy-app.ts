@@ -25,6 +25,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { z } from 'zod';
 
 import { JudgeTranscriptSchema, MAX_RUBRIC_CHARS } from '../src/core/evals/judge';
+import type { UpstreamModel, UpstreamPricing } from '../src/core/upstream';
 import { createJudgeCaller, JudgeCallError } from './judge';
 
 export const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
@@ -71,6 +72,10 @@ export interface ProxyOptions {
    * The app still has to ask for an allowed model; only the upstream changes.
    */
   model?: string;
+  /** Its price, reported to the app so costs and the budget cap are real. */
+  modelPricing?: UpstreamPricing;
+  /** Grades llmJudge assertions; defaults to `model`. */
+  judgeModel?: string;
   /** When set, every model request must present it. */
   token?: string;
   /** Injectable for tests. */
@@ -185,6 +190,14 @@ export function createProxyApp(options: ProxyOptions) {
   const upstreamFetch = options.fetch ?? fetch;
   const baseUrl = upstreamBaseUrl(options.baseUrl);
   const credentialed = Boolean(options.apiKey || options.authToken);
+  const judgeModel = options.judgeModel ?? options.model;
+  const upstream: UpstreamModel | null = options.model
+    ? {
+        model: options.model,
+        pricing: options.modelPricing ?? null,
+        judgeModel: judgeModel ?? options.model,
+      }
+    : null;
   const credentialHeaders: Record<string, string> = options.apiKey
     ? { 'x-api-key': options.apiKey }
     : options.authToken
@@ -207,6 +220,9 @@ export function createProxyApp(options: ProxyOptions) {
       tokenRequired: Boolean(options.token),
       authorized: authorized(c.req.header('authorization')),
       keyConfigured: credentialed,
+      // What the app's runs really execute on. Only for a caller with the
+      // token: the operator's model and price are nobody else's business.
+      upstream: authorized(c.req.header('authorization')) ? upstream : null,
     }),
   );
 
@@ -305,7 +321,7 @@ export function createProxyApp(options: ProxyOptions) {
           maxRetries: 2,
           timeout: 60_000,
         }),
-        options.model,
+        judgeModel,
       )
     : null;
 

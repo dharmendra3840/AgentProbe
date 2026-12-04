@@ -187,6 +187,10 @@ export async function runSuite(params: RunSuiteParams): Promise<SuiteResult> {
     chaosProfileId,
     ...(chaosInjectors && chaosInjectors.length ? { chaosInjectors } : {}),
     ...(judged ? { judgeCostUsd: gradingCostUsd } : {}),
+    ...(allRuns.some((run) => run.spans.some((span) => span.type === 'judge' && span.unpriced))
+      ? { judgeUnpriced: true }
+      : {}),
+    ...(allRuns.some((run) => run.unpriced) ? { unpriced: true } : {}),
     passRate: caseResults.length ? passing / caseResults.length : 0,
     flakeRate: caseResults.length ? flaky / caseResults.length : 0,
     // Run-level rather than case-level: under 30% fault injection the

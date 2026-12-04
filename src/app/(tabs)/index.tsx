@@ -50,7 +50,7 @@ import {
   useTheme,
 } from '@/constants/design';
 import { formatDuration, formatPercent, formatWhen, plural } from '@/core/format';
-import { MODEL_RATES, cacheHitRate, formatUsd } from '@/core/pricing';
+import { MODEL_RATES, cacheHitRate, formatCost } from '@/core/pricing';
 import type { Run, Span } from '@/core/types';
 import { useRuns } from '@/state/runs';
 import { useChaosProfile, useSettings } from '@/state/settings';
@@ -118,6 +118,9 @@ function AgentScreen() {
     resetBreakers,
   } = useRuns();
   const { useMockModel, model, hydrated } = useSettings();
+  const upstream = useSettings((state) => state.upstream);
+  // What a live run really executes on: the proxy's model when it swaps ours.
+  const liveLabel = upstream ? upstream.model : MODEL_RATES[model].label;
 
   useEffect(() => {
     void refreshQueue();
@@ -174,12 +177,12 @@ function AgentScreen() {
             accessibilityLabel={
               useMockModel
                 ? 'Model: scripted, offline. Opens settings.'
-                : `Model: ${MODEL_RATES[model].label}, live. Opens settings.`
+                : `Model: ${liveLabel}, live${upstream ? ', chosen by the proxy' : ''}. Opens settings.`
             }
             hitSlop={10}
             onPress={() => router.push('/settings')}>
             <Badge
-              label={useMockModel ? 'Scripted model · offline' : `${MODEL_RATES[model].label} · live`}
+              label={useMockModel ? 'Scripted model · offline' : `${liveLabel} · live`}
               color={useMockModel ? theme.info : theme.accent}
               icon={useMockModel ? 'cube-outline' : 'cloud-outline'}
             />
@@ -359,7 +362,7 @@ function AgentScreen() {
 
             <StatRow style={{ marginTop: space.sm }}>
               <StatTile label="Duration" value={formatDuration(elapsedMs)} />
-              <StatTile label="Cost" value={formatUsd(liveRun?.totalCostUsd ?? 0)} />
+              <StatTile label="Cost" value={formatCost(liveRun?.totalCostUsd ?? 0, liveRun?.unpriced)} />
               <StatTile
                 label="Turns"
                 value={String(liveRun?.iterations ?? 0)}

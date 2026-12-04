@@ -56,6 +56,7 @@ const spanSchema = z.object({
   model: z.string().optional(),
   usage: usageSchema.optional(),
   costUsd: z.number().optional(),
+  unpriced: z.boolean().optional(),
   chaosInjected: z.string().nullable().optional(),
   breaker: z
     .object({
@@ -89,6 +90,7 @@ const runSchema = z.object({
   durationMs: z.number().default(0),
   iterations: z.number().default(0),
   totalCostUsd: z.number().default(0),
+  unpriced: z.boolean().optional(),
   chaosProfileId: z.string().nullable().default(null),
   replayOf: z.string().optional(),
   spans: z.array(spanSchema).max(5_000),

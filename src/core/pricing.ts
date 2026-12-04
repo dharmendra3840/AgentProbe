@@ -7,6 +7,7 @@
  */
 
 import type { ModelId, Usage } from './types';
+import type { UpstreamModel } from './upstream';
 
 export interface ModelRates {
   /** USD per 1M input tokens. */
@@ -85,16 +86,56 @@ export const MODEL_RATES: Record<ModelId, ModelRates> = {
  */
 export const CURRENT_MODELS: ModelId[] = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
 
+/**
+ * Rates for a model the proxy runs instead of Claude, registered from its
+ * /health answer. Only models with a price the operator set are here; any
+ * other model id is unpriced.
+ */
+const upstreamRates = new Map<string, ModelRates>();
+
+export function registerUpstreamModel(upstream: UpstreamModel | null): void {
+  upstreamRates.clear();
+  if (!upstream?.pricing) return;
+  upstreamRates.set(upstream.model, {
+    input: upstream.pricing.input,
+    output: upstream.pricing.output,
+    // Not reported by the proxy; nothing reads it for a non-Claude model.
+    contextWindow: 0,
+    label: upstream.model,
+    adaptiveThinking: false,
+  });
+}
+
+export function ratesFor(model: string): ModelRates | undefined {
+  return MODEL_RATES[model as ModelId] ?? upstreamRates.get(model);
+}
+
+/**
+ * Whether a cost for this model is a real figure. An unpriced model's cost is
+ * not $0, it is unknown, and is shown that way.
+ */
+export function isPriced(model: string): boolean {
+  return ratesFor(model) !== undefined;
+}
+
+/**
+ * The rates the budget guard charges an unpriced model: the dearest Claude
+ * model's. Its true price is unknown, and the cap exists to stop a runaway
+ * loop; charging too much trips it early, charging nothing never trips it.
+ */
+export const BUDGET_FALLBACK_MODEL: ModelId = 'claude-opus-5';
+
 export function supportsAdaptiveThinking(model: ModelId): boolean {
-  return MODEL_RATES[model]?.adaptiveThinking ?? false;
+  return ratesFor(model)?.adaptiveThinking ?? false;
 }
 
 const CACHE_READ_MULTIPLIER = 0.1;
 const CACHE_WRITE_MULTIPLIER = 1.25;
 const PER_MILLION = 1_000_000;
 
+/** USD for one call. 0 for an unpriced model: check {@link isPriced} first. */
 export function computeCostUsd(model: ModelId, usage: Usage): number {
-  const rates = MODEL_RATES[model];
+  const rates = ratesFor(model);
   if (!rates) return 0;
 
   const promptTokens =
@@ -139,6 +180,15 @@ export function cacheHitRate(usage: Usage): number {
   const total = usage.inputTokens + usage.cacheReadInputTokens;
   if (total === 0) return 0;
   return usage.cacheReadInputTokens / total;
+}
+
+/**
+ * A cost for display. A figure that includes an unpriced model's calls is not
+ * the cost, so it says so instead of passing a partial sum off as the total.
+ */
+export function formatCost(usd: number, unpriced?: boolean): string {
+  if (!unpriced) return formatUsd(usd);
+  return usd > 0 ? `${formatUsd(usd)} + unpriced` : 'unpriced';
 }
 
 export function formatUsd(value: number): string {

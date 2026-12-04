@@ -8,7 +8,7 @@
  */
 
 import { newSpanId } from './ids';
-import { addUsage, computeCostUsd, emptyUsage } from './pricing';
+import { addUsage, computeCostUsd, emptyUsage, isPriced } from './pricing';
 import { toAgentError } from './taxonomy';
 import type {
   ModelId,
@@ -158,6 +158,9 @@ export class Tracer {
 
     if (span.usage && span.model) {
       span.costUsd = computeCostUsd(span.model, span.usage);
+      // Decided here, once, from the rates in force for this call — not
+      // re-derived by a screen later, when the registered rates may differ.
+      if (!isPriced(span.model)) span.unpriced = true;
     }
 
     this.emit();
@@ -240,6 +243,7 @@ export class Tracer {
       durationMs: (endedAt ?? this.now()) - this.startedAt,
       iterations: this.iterations,
       totalCostUsd: this.totalCostUsd(),
+      ...(this.spans.some((span) => span.unpriced) ? { unpriced: true } : {}),
       chaosProfileId: this.chaosProfileId,
       ...(this.replayOf ? { replayOf: this.replayOf } : {}),
       spans: this.spans.map((span) => ({ ...span })),

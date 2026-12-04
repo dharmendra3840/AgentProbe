@@ -8,7 +8,7 @@
  */
 
 import { AgentError } from '../taxonomy';
-import { computeCostUsd } from '../pricing';
+import { BUDGET_FALLBACK_MODEL, computeCostUsd, isPriced } from '../pricing';
 import type { ModelId, Usage } from '../types';
 
 export class BudgetExceededError extends AgentError {
@@ -28,11 +28,18 @@ export class BudgetGuard {
 
   constructor(private readonly capUsd: number) {}
 
+  /**
+   * Records one call and returns its real cost (0 when unpriced). An unpriced
+   * model is charged against the cap at {@link BUDGET_FALLBACK_MODEL}'s rates:
+   * counting it as free would switch the cap off for exactly the runs whose
+   * spend nobody can see.
+   */
   record(model: ModelId, usage: Usage): number {
     const cost = computeCostUsd(model, usage);
-    this.spentUsd += cost;
+    const charged = isPriced(model) ? cost : computeCostUsd(BUDGET_FALLBACK_MODEL, usage);
+    this.spentUsd += charged;
     this.calls += 1;
-    this.maxObservedCallUsd = Math.max(this.maxObservedCallUsd, cost);
+    this.maxObservedCallUsd = Math.max(this.maxObservedCallUsd, charged);
     return cost;
   }
 

@@ -39,7 +39,7 @@ import {
 import { space, tint, type, useTheme, verdictColor } from '@/constants/design';
 import { sortByDiffSeverity } from '@/core/evals/baseline';
 import { formatDuration, formatPercent, formatWhen, plural, truncate } from '@/core/format';
-import { formatUsd } from '@/core/pricing';
+import { formatCost } from '@/core/pricing';
 import type { CaseResult, DiffVerdict, EvalCase } from '@/core/types';
 import { useEvals } from '@/state/evals';
 import { REPETITION_OPTIONS, useChaosProfile, useSettings } from '@/state/settings';
@@ -395,10 +395,13 @@ function EvalsScreen() {
           <Card style={{ marginTop: space.sm, paddingVertical: space.sm }}>
             <KeyValue label="p50 latency" value={formatDuration(result.p50Ms)} />
             <KeyValue label="p95 latency" value={formatDuration(result.p95Ms)} />
-            <KeyValue label="Mean cost per run" value={formatUsd(result.meanCostUsd)} />
-            <KeyValue label="Total cost" value={formatUsd(result.totalCostUsd)} />
+            <KeyValue label="Mean cost per run" value={formatCost(result.meanCostUsd, result.unpriced)} />
+            <KeyValue label="Total cost" value={formatCost(result.totalCostUsd, result.unpriced)} />
             {result.judgeCostUsd !== undefined ? (
-              <KeyValue label="Judge cost (separate)" value={formatUsd(result.judgeCostUsd)} />
+              <KeyValue
+                label="Judge cost (separate)"
+                value={formatCost(result.judgeCostUsd, result.judgeUnpriced)}
+              />
             ) : null}
           </Card>
 
@@ -560,7 +563,7 @@ function CaseRow({
             <KeyValue
               key={run.id}
               label={`Run ${index + 1}`}
-              value={`${run.status} · ${formatDuration(run.durationMs)} · ${formatUsd(run.totalCostUsd)}`}
+              value={`${run.status} · ${formatDuration(run.durationMs)} · ${formatCost(run.totalCostUsd, run.unpriced)}`}
               color={run.status === 'ok' ? theme.textMuted : theme.danger}
             />
           ))}

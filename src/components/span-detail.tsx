@@ -25,7 +25,7 @@ import {
 } from '@/constants/design';
 import { BREAKER_LABELS, breakerColor } from '@/components/breaker-panel';
 import { formatDuration, formatPercent } from '@/core/format';
-import { cacheHitRate, formatUsd } from '@/core/pricing';
+import { cacheHitRate, formatCost } from '@/core/pricing';
 import { ERROR_LABELS } from '@/core/taxonomy';
 import type { Span } from '@/core/types';
 import { INJECTOR_LABELS } from '@/core/chaos/engine';
@@ -230,7 +230,7 @@ export function SpanDetailSheet({
                 value={usage.cacheCreationInputTokens.toLocaleString()}
               />
               <KeyValue label="Cache hit rate" value={formatPercent(cacheHitRate(usage))} />
-              <KeyValue label="Cost" value={formatUsd(span.costUsd ?? 0)} />
+              <KeyValue label="Cost" value={formatCost(span.costUsd ?? 0, span.unpriced)} />
             </>
           ) : null}
 

@@ -24,7 +24,7 @@ import {
   saveSuiteResult,
 } from '@/runtime/db';
 
-import { useSettings } from './settings';
+import { settingsForRun } from './settings';
 import { useSuites } from './suites';
 
 /**
@@ -81,7 +81,7 @@ export const useEvals = create<EvalsState>((set, get) => ({
     set({ isRunning: true, progress: null, lastError: null });
 
     try {
-      const settings = useSettings.getState();
+      const settings = await settingsForRun();
       // Never run before the custom suites are loaded: the selection would
       // fall back to golden and run the wrong suite.
       if (!useSuites.getState().loaded) await useSuites.getState().load();

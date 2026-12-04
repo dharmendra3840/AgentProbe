@@ -33,6 +33,9 @@ import {
 import { IdempotencyStore } from '../src/core/reliability/idempotency';
 import { fetchStreamer, HttpModelTransport } from '../src/core/agent/transport';
 import { createProxyJudgeClient } from '../src/core/evals/judge-http';
+import { registerUpstreamModel } from '../src/core/pricing';
+import type { ModelId } from '../src/core/types';
+import { describeUpstream, fallbackLadder, parseUpstream, type UpstreamModel } from '../src/core/upstream';
 import { createCaseRunner } from '../src/core/evals/harness';
 import { toBaselineJson, toConsoleSummary, toMarkdown } from '../src/core/evals/report';
 import { runSuite } from '../src/core/evals/runner';
@@ -163,8 +166,33 @@ async function main(): Promise<number> {
       )
     : new HttpModelTransport('http://mock.local', createMockStreamer());
 
+  // A live run asks the proxy what it really runs, as the app does, so costs,
+  // the budget cap and the fallback ladder describe that model.
+  let upstream: UpstreamModel | null = null;
+  if (args.live) {
+    try {
+      const health = await fetch(`${args.live.replace(/\/+$/, '')}/health`, {
+        headers: proxyToken ? { authorization: `Bearer ${proxyToken}` } : {},
+      });
+      const body: unknown = await health.json();
+      if ((body as { authorized?: boolean }).authorized === false) {
+        console.error('The proxy rejected PROXY_TOKEN. Set the same value it was started with.');
+        return 2;
+      }
+      upstream = parseUpstream(body);
+    } catch (err) {
+      console.error(`Could not reach the proxy at ${args.live}: ${err instanceof Error ? err.message : String(err)}`);
+      return 2;
+    }
+    registerUpstreamModel(upstream);
+    if (upstream) console.log(describeUpstream(upstream));
+  }
+
   const runCase = createCaseRunner({
-    config: DEFAULT_AGENT,
+    config: {
+      ...DEFAULT_AGENT,
+      fallbackModels: fallbackLadder(DEFAULT_AGENT.fallbackModels, upstream) as ModelId[],
+    },
     transport,
     defaultChaosProfileId: args.chaos,
     // Retry backoff is real time; in CI it is dead time. The reliability logic

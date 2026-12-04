@@ -20,7 +20,7 @@ import {
   type Theme,
 } from '@/constants/design';
 import { formatDuration, formatUsdDelta, plural } from '@/core/format';
-import { formatUsd } from '@/core/pricing';
+import { formatCost, formatUsd } from '@/core/pricing';
 import { diffRuns, type DiffKind, type DiffRow, type DiffStep } from '@/core/replay-diff';
 import type { Run, Span } from '@/core/types';
 
@@ -96,7 +96,12 @@ export function ReplayDiff({
         />
         <KeyValue
           label="Cost"
-          value={`${formatUsd(replay.totalCostUsd)} (${formatUsdDelta(costDelta)})`}
+          // A difference between costs that leave out unpriced calls means nothing.
+          value={
+            original.unpriced || replay.unpriced
+              ? formatCost(replay.totalCostUsd, true)
+              : `${formatUsd(replay.totalCostUsd)} (${formatUsdDelta(costDelta)})`
+          }
           color={costDelta > 0.00005 ? theme.warning : theme.text}
         />
       </Card>

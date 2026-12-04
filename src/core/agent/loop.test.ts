@@ -122,6 +122,30 @@ describe('runAgent — happy path', () => {
 });
 
 describe('runAgent — retry and fallback', () => {
+  it('waits out a gateway rate limit for as long as it asks', async () => {
+    const transport = new ScriptedTransport((call) =>
+      call === 1
+        ? new AgentError('rate_limit', 'Rate limit reached', { status: 429, retryAfterSec: 33 })
+        : textTurn('recovered'),
+    );
+    const sleeps: number[] = [];
+
+    const run = await runAgent({
+      config: config(),
+      input: 'hello',
+      transport,
+      toolContext: context(),
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+
+    expect(run.status).toBe('ok');
+    // 33s as asked: the old 8s clamp earned another 429 on every attempt.
+    expect(sleeps).toEqual([33_000]);
+    expect(transport.calls).toEqual(['claude-opus-5-5', 'claude-opus-5-5']);
+  });
+
   it('retries a transient failure on the same model', async () => {
     const transport = new ScriptedTransport((call) =>
       call === 1 ? new AgentError('network', 'flaky') : textTurn('recovered'),

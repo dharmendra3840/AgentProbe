@@ -35,9 +35,16 @@ describe('resolveDelayMs', () => {
     expect(resolveDelayMs(1, err, { ...policy, random: () => 0 })).toBe(2_000);
   });
 
+  it('waits a retry-after longer than its own backoff cap, as told', () => {
+    // A gateway's per-minute limit asks for ~30-50s. Waiting our 8s backoff
+    // cap instead only earns another 429 on every attempt.
+    const err = new AgentError('rate_limit', 'slow down', { retryAfterSec: 33 });
+    expect(resolveDelayMs(1, err, { ...policy, maxRetryAfterMs: 60_000 })).toBe(33_000);
+  });
+
   it('clamps a hostile retry-after so it cannot wedge the app', () => {
     const err = new AgentError('rate_limit', 'slow down', { retryAfterSec: 86_400 });
-    expect(resolveDelayMs(1, err, policy)).toBe(policy.maxDelayMs);
+    expect(resolveDelayMs(1, err, { ...policy, maxRetryAfterMs: 60_000 })).toBe(60_000);
   });
 });
 
@@ -61,6 +68,24 @@ describe('withRetry', () => {
     const result = await withRetry(fn, { ...policy, sleep });
     expect(result).toBe('recovered');
     expect(fn).toHaveBeenCalledTimes(3);
+  });
+
+  it('gives up at once when the server asks for a longer wait than it will honour', async () => {
+    const fn = vi.fn().mockRejectedValue(new AgentError('rate_limit', 'slow down', { retryAfterSec: 3_600 }));
+    const sleeps: number[] = [];
+    await expect(
+      withRetry(fn, {
+        ...policy,
+        maxRetryAfterMs: 60_000,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+      }),
+    ).rejects.toThrow('slow down');
+    // Retrying before the hour is up is a guaranteed 429 that also spends the
+    // limit; waiting the hour would wedge the run.
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(sleeps).toEqual([]);
   });
 
   it('does not retry a non-retryable taxonomy', async () => {

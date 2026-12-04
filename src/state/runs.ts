@@ -33,7 +33,7 @@ import {
   type QueuedRun,
 } from '@/runtime/db';
 
-import { useSettings } from './settings';
+import { settingsForRun, useSettings } from './settings';
 
 export interface RunsState {
   liveRun: Run | null;
@@ -151,6 +151,10 @@ export const useRuns = create<RunsState>((set, get) => ({
         return null;
       }
 
+      // Ask the proxy what it really runs before labelling, pricing and
+      // budgeting this run after it.
+      const runSettings = await settingsForRun();
+
       const controller = new AbortController();
       abortController = controller;
       const runId = newRunId();
@@ -173,11 +177,11 @@ export const useRuns = create<RunsState>((set, get) => ({
 
       try {
         const run = await runAgent({
-          config: createAgentConfig(settings),
+          config: createAgentConfig(runSettings),
           input,
           runId,
           replayOf: options?.replayOf,
-          transport: createTransport(settings),
+          transport: createTransport(runSettings),
           toolContext: createToolContext(),
           chaos: new ChaosEngine(findProfile(chaosProfileId)),
           breakers: agentBreakers,
@@ -266,7 +270,7 @@ export const useRuns = create<RunsState>((set, get) => ({
       if (queued.length === 0) return;
       if (!(await isOnline())) return;
 
-      const settings = useSettings.getState();
+      const settings = await settingsForRun();
       set({ isFlushing: true, lastError: null });
 
       for (const entry of queued) {

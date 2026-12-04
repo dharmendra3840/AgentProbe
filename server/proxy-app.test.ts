@@ -185,6 +185,67 @@ describe('Anthropic-compatible gateway', () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
+  it('tells an authorized app what it really runs, and nobody else', async () => {
+    const app = createProxyApp({
+      apiKey: 'k',
+      token: 's3cret',
+      model: 'deepseek-v4-1-flash-1017',
+      modelPricing: { input: 0.14, output: 0.28 },
+    });
+    const health = async (headers: Record<string, string> = {}) =>
+      (await app.fetch(new Request('http://proxy.local/health', { headers }))).json();
+
+    expect((await health({ authorization: 'Bearer s3cret' })).upstream).toEqual({
+      model: 'deepseek-v4-1-flash-1017',
+      pricing: { input: 0.14, output: 0.28 },
+      judgeModel: 'deepseek-v4-1-flash-1017',
+    });
+    expect((await health()).upstream).toBeNull();
+    expect((await health({ authorization: 'Bearer wrong' })).upstream).toBeNull();
+  });
+
+  it('reports no upstream when the app model runs unchanged', async () => {
+    const app = createProxyApp({ apiKey: 'k' });
+    expect((await (await app.fetch(new Request('http://proxy.local/health'))).json()).upstream).toBeNull();
+  });
+
+  it('grades with a separate judge model when one is set', async () => {
+    const upstream = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      new Response(
+        JSON.stringify({
+          id: 'msg_1',
+          type: 'message',
+          role: 'assistant',
+          model: 'judge-model',
+          content: [{ type: 'text', text: '{"pass":true,"score":1,"reason":"ok"}' }],
+          stop_reason: 'end_turn',
+          stop_sequence: null,
+          usage: { input_tokens: 10, output_tokens: 5 },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    const app = createProxyApp({
+      apiKey: 'k',
+      model: 'deepseek-v4-1-flash-1017',
+      judgeModel: 'judge-model',
+      fetch: upstream as unknown as typeof fetch,
+    });
+    const res = await app.fetch(
+      new Request('http://proxy.local/v1/judge', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          rubric: 'Says hello.',
+          transcript: { input: 'hi', output: 'hello', status: 'ok', toolCalls: [] },
+        }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect((await res.json()).model).toBe('judge-model');
+    expect(JSON.parse(String(upstream.mock.calls[0][1]?.body)).model).toBe('judge-model');
+  });
+
   it('leaves the request alone when no model is configured', () => {
     const payload = { model: 'claude-opus-5-5', thinking: { type: 'adaptive' } };
     expect(withModelOverride(payload, undefined)).toBe(payload);

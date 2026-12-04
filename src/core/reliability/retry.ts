@@ -14,7 +14,28 @@ export const DEFAULT_RETRY_POLICY: RetryPolicy = {
   maxAttempts: 3,
   baseDelayMs: 400,
   maxDelayMs: 8_000,
+  maxRetryAfterMs: 60_000,
 };
+
+/** Used when a policy does not set `maxRetryAfterMs`. */
+export const DEFAULT_MAX_RETRY_AFTER_MS = 60_000;
+
+/** The server-requested wait in ms, or undefined when it did not ask for one. */
+function retryAfterMs(err: unknown): number | undefined {
+  return err instanceof AgentError && err.retryAfterSec !== undefined
+    ? err.retryAfterSec * 1000
+    : undefined;
+}
+
+/**
+ * True when the server asked for a longer wait than the policy will honour.
+ * Retrying early is a guaranteed failure that also spends the rate limit, so
+ * the caller stops instead.
+ */
+export function retryAfterTooLong(err: unknown, options: RetryPolicy): boolean {
+  const requested = retryAfterMs(err);
+  return requested !== undefined && requested > (options.maxRetryAfterMs ?? DEFAULT_MAX_RETRY_AFTER_MS);
+}
 
 export interface BackoffOptions extends RetryPolicy {
   /** Injectable for tests; defaults to Math.random. */
@@ -37,16 +58,18 @@ export function computeBackoffMs(
 
 /**
  * A `retry-after` header is a server instruction, not a suggestion — it wins
- * over our own backoff, clamped so a hostile value cannot wedge the app.
+ * over our own backoff, in full. It is capped by `maxRetryAfterMs`, not by our
+ * own 8s backoff cap: a gateway asking for 33s and getting 8s answers with
+ * another 429, and the run burns every attempt failing on schedule.
  */
 export function resolveDelayMs(
   attempt: number,
   err: unknown,
   options: BackoffOptions,
 ): number {
-  const agentError = err instanceof AgentError ? err : null;
-  if (agentError?.retryAfterSec !== undefined) {
-    return Math.min(agentError.retryAfterSec * 1000, options.maxDelayMs);
+  const requested = retryAfterMs(err);
+  if (requested !== undefined) {
+    return Math.min(requested, options.maxRetryAfterMs ?? DEFAULT_MAX_RETRY_AFTER_MS);
   }
   return computeBackoffMs(attempt, options);
 }
@@ -115,7 +138,7 @@ export async function withRetry<T>(
     } catch (err) {
       lastError = toAgentError(err);
       const isLastAttempt = attempt === options.maxAttempts;
-      if (isLastAttempt || !shouldRetry(lastError, attempt)) {
+      if (isLastAttempt || !shouldRetry(lastError, attempt) || retryAfterTooLong(lastError, options)) {
         throw lastError;
       }
       const delayMs = resolveDelayMs(attempt, lastError, options);

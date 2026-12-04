@@ -1,16 +1,18 @@
 {
-  "id": "sres_0mx9abrindkogckkm",
+  "id": "sres_0mx9cyd8libnvymuv",
   "suiteId": "golden",
   "suiteName": "Golden suite",
-  "startedAt": 1796406761087,
-  "endedAt": 1796406967823,
+  "startedAt": 1796411172220,
+  "endedAt": 1796411381637,
   "chaosProfileId": null,
   "judgeCostUsd": 0,
-  "passRate": 0.95,
+  "judgeUnpriced": true,
+  "unpriced": true,
+  "passRate": 0.9,
   "flakeRate": 0,
   "resilienceScore": null,
-  "p50Ms": 2239,
-  "p95Ms": 41187,
+  "p50Ms": 7336,
+  "p95Ms": 22324,
   "meanCostUsd": 0,
   "totalCostUsd": 0,
   "cases": [
@@ -21,10 +23,12 @@
       ],
       "runs": [],
       "assertionResults": [],
-      "passCount": 1,
+      "passCount": 0,
       "repetitions": 1,
-      "verdict": "PASS",
-      "failedAssertions": []
+      "verdict": "FAIL",
+      "failedAssertions": [
+        "maxLatencyMs(8000) — took 18652ms (limit 8000ms)"
+      ]
     },
     {
       "caseId": "EC-02",
@@ -258,9 +262,9 @@
     }
   ],
   "errorCounts": {
-    "network": 10,
+    "network": 4,
     "timeout": 0,
-    "rate_limit": 25,
+    "rate_limit": 16,
     "schema_violation": 0,
     "tool_error": 1,
     "loop_limit": 0,

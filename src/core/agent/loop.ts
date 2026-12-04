@@ -324,6 +324,11 @@ async function callModelWithResilience(ctx: CallModelParams): Promise<ModelTurn>
           ...config.retry,
           signal: params.signal,
           sleep: params.sleep,
+          // A server-requested wait that outlasts the run's deadline cannot end
+          // in a successful call; sleeping through it only delays the failure.
+          shouldRetry: (err) =>
+            err.retryable &&
+            !(err.retryAfterSec !== undefined && err.retryAfterSec * 1000 >= deadline.remainingMs),
           onRetry: (err, attempt, delayMs) => {
             tracer
               .startSpan({
