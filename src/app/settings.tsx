@@ -17,6 +17,7 @@ import { KeyboardAvoidingView, Platform, Text, TextInput, View } from 'react-nat
 import Constants from 'expo-constants';
 
 import { BrandMark } from '@/components/brand-mark';
+import { UpdatesSection } from '@/components/update-panel';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { confirm, toast } from '@/components/ui/feedback';
 import {
@@ -396,6 +397,9 @@ function SettingsScreen() {
             </Card>
           </>
         ) : null}
+
+        <SectionHeader>Updates</SectionHeader>
+        <UpdatesSection />
 
         <SectionHeader>Data on this device</SectionHeader>
         <Card>

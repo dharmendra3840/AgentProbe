@@ -35,6 +35,7 @@ import { installGlobalErrorHandlers } from '@/components/error-boundary';
 import { ToastHost } from '@/components/ui/feedback';
 import { fonts, palettes } from '@/constants/design';
 import { hydrateCrashLog } from '@/runtime/crash-log';
+import { useUpdates } from '@/state/updates';
 import { useRuns, watchConnectivity } from '@/state/runs';
 import { useSettings } from '@/state/settings';
 
@@ -81,6 +82,9 @@ export default function RootLayout() {
       unwatch = watchConnectivity();
       // Anything queued while the app was closed goes out now.
       void useRuns.getState().flushQueue();
+      // After boot, never before it: a slow network must not hold the splash.
+      // At most once a day, and it only looks; nothing downloads unasked.
+      void useUpdates.getState().load().catch(() => {});
     })();
 
     return () => {

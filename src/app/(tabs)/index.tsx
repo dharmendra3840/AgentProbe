@@ -54,6 +54,7 @@ import { MODEL_RATES, cacheHitRate, formatCost } from '@/core/pricing';
 import type { Run, Span } from '@/core/types';
 import { useRuns } from '@/state/runs';
 import { useChaosProfile, useSettings } from '@/state/settings';
+import { UpdateBanner } from '@/components/update-panel';
 
 const SUGGESTIONS: { label: string; prompt: string }[] = [
   {
@@ -169,6 +170,8 @@ function AgentScreen() {
             />
           }
         />
+
+        <UpdateBanner />
 
         {/* What this run will use. Each badge leads to where it is changed. */}
         <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
