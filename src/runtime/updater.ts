@@ -1,6 +1,6 @@
 /**
  * Device side of in-app updates (Android): fetch the latest release, download
- * the APK, verify its SHA-256, hand it to the system installer.
+ * the APK, verify its MD5 natively, hand it to the system installer.
  *
  * Android always shows its own install screen for an app from outside the
  * store; no app can install itself silently, and this one does not try.
@@ -8,15 +8,14 @@
 
 import Constants from 'expo-constants';
 import { Directory, File, Paths } from 'expo-file-system';
+import { getInfoAsync } from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
 import * as Network from 'expo-network';
 import { Platform } from 'react-native';
 
-import { createSha256 } from '@/core/sha256';
 import { LATEST_RELEASE_URL, parseChecksumFile, parseRelease, type ReleaseInfo } from '@/core/updates';
 
 const FETCH_TIMEOUT_MS = 15_000;
-const HASH_CHUNK_BYTES = 1 << 20;
 const FLAG_GRANT_READ_URI_PERMISSION = 1;
 const APK_MIME = 'application/vnd.android.package-archive';
 
@@ -94,14 +93,15 @@ export function cleanDownloads(keep?: string): void {
 
 /**
  * Downloads and verifies the release's APK. The file is deleted unless its
- * SHA-256 matches the published one: a truncated or altered download never
+ * MD5 matches the published one: a truncated or corrupted download never
  * reaches the installer.
  */
 export async function downloadVerifiedApk(
   release: ReleaseInfo,
   callbacks: {
     onDownload: (bytesWritten: number, totalBytes: number) => void;
-    onVerify: (bytesHashed: number, totalBytes: number) => void;
+    /** Verification has started; it reports no progress, and takes seconds. */
+    onVerify: () => void;
   },
   signal: AbortSignal,
 ): Promise<File> {
@@ -128,26 +128,24 @@ export async function downloadVerifiedApk(
     throw new UpdateError(`The download failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  const total = apk.size ?? release.apk.sizeBytes;
-  const handle = apk.open();
-  const hash = createSha256();
-  let hashed = 0;
+  callbacks.onVerify();
+  let actual: string | undefined;
   try {
-    for (;;) {
-      if (signal.aborted) throw new UpdateError('Cancelled.');
-      const chunk = handle.readBytes(HASH_CHUNK_BYTES);
-      if (chunk.length === 0) break;
-      hash.update(chunk);
-      hashed += chunk.length;
-      callbacks.onVerify(hashed, total);
-      // Hashing 100 MB is seconds of JS; give the UI a frame between chunks.
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-  } finally {
-    handle.close();
+    // Native and streamed on a background thread: the JS thread stays free
+    // and the 100 MB file is never held in memory.
+    const info = await getInfoAsync(apk.uri, { md5: true });
+    actual = info.exists ? info.md5?.toLowerCase() : undefined;
+  } catch {
+    actual = undefined;
   }
-
-  const actual = hash.hex();
+  if (signal.aborted) {
+    apk.delete();
+    throw new UpdateError('Cancelled.');
+  }
+  if (!actual) {
+    apk.delete();
+    throw new UpdateError('Could not read the downloaded file to check it. Try again.');
+  }
   if (actual !== expected) {
     apk.delete();
     throw new UpdateError(

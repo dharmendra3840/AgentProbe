@@ -4,7 +4,7 @@
  * download started in one shows its progress in the other.
  */
 
-import { Linking, Switch, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Switch, Text, View } from 'react-native';
 
 import { confirm } from '@/components/ui/feedback';
 import { Button, Card, Divider, KeyValue, Note, ProgressBar } from '@/components/ui/primitives';
@@ -40,18 +40,23 @@ function UpdateProgress({ status, release }: { status: UpdateStatus; release: Re
   const cancel = useUpdates((state) => state.cancel);
   const install = useUpdates((state) => state.install);
 
-  if (status === 'downloading' || status === 'verifying') {
+  if (status === 'downloading') {
+    const label = `Downloading ${release.version}${percent(progress)}`;
     return (
       <View style={{ gap: space.sm }}>
-        <ProgressBar
-          value={progress ?? 0}
-          label={
-            status === 'downloading'
-              ? `Downloading ${release.version}${percent(progress)}`
-              : `Checking the download is genuine${percent(progress)}`
-          }
-        />
+        <Text style={[type.caption, { color: theme.textMuted }]}>{label}</Text>
+        <ProgressBar value={progress ?? 0} label={label} />
         <Button label="Cancel" variant="ghost" size="sm" onPress={cancel} testID="update-cancel" />
+      </View>
+    );
+  }
+  if (status === 'verifying') {
+    return (
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+        <ActivityIndicator size="small" color={theme.accent} />
+        <Text style={[type.caption, { color: theme.textMuted, flex: 1 }]}>
+          Checking the download is complete and intact…
+        </Text>
       </View>
     );
   }
@@ -122,7 +127,7 @@ export function UpdateBanner() {
         )
       }>
       {offered
-        ? `A ${formatBytes(release.apk.sizeBytes)} download, checked against its published fingerprint before it installs. Your traces and settings are kept.`
+        ? `A ${formatBytes(release.apk.sizeBytes)} download, checked against the release's checksum before it installs. Your traces and settings are kept.`
         : `You have ${installedVersion()}.`}
     </Note>
   );

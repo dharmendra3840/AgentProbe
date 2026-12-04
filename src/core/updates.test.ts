@@ -1,8 +1,5 @@
-import { createHash } from 'node:crypto';
-
 import { describe, expect, it } from 'vitest';
 
-import { createSha256 } from './sha256';
 import {
   checkDue,
   shouldCheckOnLaunch,
@@ -32,9 +29,9 @@ const githubRelease = (patch: Record<string, unknown> = {}) => ({
       size: 111_062_950,
     },
     {
-      name: 'AgentProbe-v1.3.0.apk.sha256',
-      browser_download_url: 'https://github.com/dharmendra3840/AgentProbe/releases/download/v1.3.0/AgentProbe-v1.3.0.apk.sha256',
-      size: 88,
+      name: 'AgentProbe-v1.3.0.apk.md5',
+      browser_download_url: 'https://github.com/dharmendra3840/AgentProbe/releases/download/v1.3.0/AgentProbe-v1.3.0.apk.md5',
+      size: 56,
     },
   ],
   ...patch,
@@ -44,7 +41,7 @@ const release = (version: string): ReleaseInfo => parseRelease(githubRelease({
   tag_name: `v${version}`,
   assets: [
     { name: `AgentProbe-v${version}.apk`, browser_download_url: 'https://example.com/a.apk', size: 10 },
-    { name: `AgentProbe-v${version}.apk.sha256`, browser_download_url: 'https://example.com/a.sha256', size: 1 },
+    { name: `AgentProbe-v${version}.apk.md5`, browser_download_url: 'https://example.com/a.md5', size: 1 },
   ],
 }))!;
 
@@ -70,7 +67,12 @@ describe('parseRelease', () => {
       version: '1.3.0',
       apk: { name: 'AgentProbe-v1.3.0.apk', sizeBytes: 111_062_950 },
     });
-    expect(parsed?.checksumUrl).toMatch(/\.apk\.sha256$/);
+    expect(parsed?.checksumUrl).toMatch(/\.apk\.md5$/);
+  });
+
+  it('needs the .md5: a release with only a .sha256 is not offered', () => {
+    const assets = githubRelease().assets.map((asset) => ({ ...asset, name: asset.name.replace(/\.md5$/, '.sha256') }));
+    expect(parseRelease(githubRelease({ assets }))).toBeNull();
   });
 
   it('offers nothing that cannot be verified or is not a release', () => {
@@ -89,9 +91,9 @@ describe('parseRelease', () => {
 });
 
 describe('parseChecksumFile', () => {
-  const hash = 'aee1e22e860e169f8cea652ddbb6216a44cea58fbd4c4ed74b5067a1c10b9003';
+  const hash = 'aee1e22e860e169f8cea652ddbb6216a';
 
-  it('reads sha256sum output for this APK', () => {
+  it('reads md5sum output for this APK', () => {
     expect(parseChecksumFile(`${hash}  AgentProbe-v1.3.0.apk\n`, 'AgentProbe-v1.3.0.apk')).toBe(hash);
     expect(parseChecksumFile(`${hash.toUpperCase()} *AgentProbe-v1.3.0.apk`, 'AgentProbe-v1.3.0.apk')).toBe(hash);
   });
@@ -100,6 +102,8 @@ describe('parseChecksumFile', () => {
     expect(parseChecksumFile(`${hash}  other.apk`, 'AgentProbe-v1.3.0.apk')).toBeNull();
     expect(parseChecksumFile('abc  AgentProbe-v1.3.0.apk', 'AgentProbe-v1.3.0.apk')).toBeNull();
     expect(parseChecksumFile('Not Found', 'AgentProbe-v1.3.0.apk')).toBeNull();
+    // A SHA-256 line is not an MD5, even for the right file.
+    expect(parseChecksumFile(`${hash}${hash}  AgentProbe-v1.3.0.apk`, 'AgentProbe-v1.3.0.apk')).toBeNull();
   });
 });
 
@@ -161,20 +165,5 @@ describe('display helpers', () => {
     expect(formatBytes(2_500_000)).toBe('2.5 MB');
     expect(downloadFraction(50, 200)).toBe(0.25);
     expect(downloadFraction(50, -1)).toBeNull();
-  });
-});
-
-describe('createSha256', () => {
-  it('matches a reference SHA-256 when fed in chunks', () => {
-    const data = new Uint8Array(3_000_000).map((_, i) => (i * 31 + 7) & 0xff);
-    const hash = createSha256();
-    for (let offset = 0; offset < data.length; offset += 1 << 20) {
-      hash.update(data.subarray(offset, offset + (1 << 20)));
-    }
-    expect(hash.hex()).toBe(createHash('sha256').update(data).digest('hex'));
-  });
-
-  it('hashes the empty input to the known value', () => {
-    expect(createSha256().hex()).toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
   });
 });

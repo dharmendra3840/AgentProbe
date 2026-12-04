@@ -169,8 +169,7 @@ export const useUpdates = create<UpdatesState>((set, get) => ({
         {
           onDownload: (written, total) =>
             set({ status: 'downloading', progress: total > 0 ? Math.min(1, written / total) : null }),
-          onVerify: (hashed, total) =>
-            set({ status: 'verifying', progress: total > 0 ? Math.min(1, hashed / total) : null }),
+          onVerify: () => set({ status: 'verifying', progress: null }),
         },
         signal,
       );

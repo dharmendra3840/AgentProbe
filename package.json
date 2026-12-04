@@ -8,7 +8,6 @@
     "@expo-google-fonts/ibm-plex-sans": "^0.4.1",
     "@expo/ui": "~57.0.16",
     "@expo/vector-icons": "^15.0.2",
-    "@noble/hashes": "^2.4.0",
     "expo": "~57.0.20",
     "expo-clipboard": "~57.0.1",
     "expo-constants": "~57.0.17",

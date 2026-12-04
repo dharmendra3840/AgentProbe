@@ -2,9 +2,14 @@
  * In-app updates from GitHub Releases.
  *
  * The release workflow publishes every version as `AgentProbe-vX.Y.Z.apk`
- * with a `.sha256` beside it. The app reads the latest release, offers it when
- * it is newer, downloads it, checks the SHA-256 before anything else touches
- * the file, and hands it to Android's installer. No store, no server.
+ * with `.md5` and `.sha256` checksums beside it. The app reads the latest
+ * release, offers it when it is newer, downloads it, checks the MD5 before
+ * anything else touches the file, and hands it to Android's installer.
+ *
+ * MD5 because Android computes it natively in a second or two; SHA-256 in
+ * JavaScript takes minutes on Hermes, which has no JIT. The check is there to
+ * catch a truncated or corrupted download; the APK itself comes over HTTPS
+ * from GitHub. (v1.3.0 verified the `.sha256`, so releases keep publishing it.)
  *
  * This file is the part that decides; it has no device code, so every
  * decision is tested. The device work lives in src/runtime/updater.ts.
@@ -79,7 +84,7 @@ export function parseRelease(json: unknown): ReleaseInfo | null {
   const version = release.tag_name.replace(/^v/i, '');
   const apkName = `AgentProbe-v${version}.apk`;
   const apk = release.assets.find((asset) => asset.name === apkName);
-  const checksum = release.assets.find((asset) => asset.name === `${apkName}.sha256`);
+  const checksum = release.assets.find((asset) => asset.name === `${apkName}.md5`);
   if (!apk || !checksum) return null;
 
   return {
@@ -94,12 +99,12 @@ export function parseRelease(json: unknown): ReleaseInfo | null {
 }
 
 /**
- * The hash from a `sha256sum` line ("<64 hex>  <name>"). The file must name
+ * The hash from an `md5sum` line ("<32 hex>  <name>"). The file must name
  * this APK: a checksum for some other file proves nothing about this one.
  */
 export function parseChecksumFile(text: string, apkName: string): string | null {
   for (const line of text.split(/\r?\n/)) {
-    const match = /^([0-9a-fA-F]{64})\s+\*?(\S+)\s*$/.exec(line.trim());
+    const match = /^([0-9a-fA-F]{32})\s+\*?(\S+)\s*$/.exec(line.trim());
     if (match && match[2] === apkName) return match[1].toLowerCase();
   }
   return null;

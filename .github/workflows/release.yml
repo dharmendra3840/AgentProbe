@@ -69,6 +69,8 @@ jobs:
           name="AgentProbe-${GITHUB_REF_NAME//\//-}.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "$name"
           sha256sum "$name" > "$name.sha256"
+          # The app verifies the .md5 (native, fast); v1.3.0 verifies the .sha256.
+          md5sum "$name" > "$name.md5"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           ls -lh "$name"
 
@@ -82,6 +84,7 @@ jobs:
           files: |
             ${{ steps.apk.outputs.name }}
             ${{ steps.apk.outputs.name }}.sha256
+            ${{ steps.apk.outputs.name }}.md5
           body: |
             **Install on Android:** download `${{ steps.apk.outputs.name }}` on the phone and open it (allow installs from your browser when asked). Runs fully offline with the scripted model — no API key needed.
 
@@ -95,3 +98,4 @@ jobs:
           path: |
             ${{ steps.apk.outputs.name }}
             ${{ steps.apk.outputs.name }}.sha256
+            ${{ steps.apk.outputs.name }}.md5
