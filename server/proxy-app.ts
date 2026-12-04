@@ -156,9 +156,11 @@ export function sanitizeRequest(
 }
 
 /**
- * Swaps in the operator's model. The app built `thinking` and
- * `output_config` for the Claude model it asked for; another model may reject
- * either with a 400, so they are dropped rather than guessed at.
+ * Swaps in the operator's model. The app built `thinking`, `output_config`
+ * and `strict` tools for the Claude model it asked for; another model may
+ * reject any of them with a 400, so they are dropped rather than guessed at.
+ * Without `strict` the app's Zod check on every tool input still holds, so a
+ * malformed call fails validation instead of reaching a tool.
  */
 export function withModelOverride(
   payload: Record<string, unknown>,
@@ -166,7 +168,13 @@ export function withModelOverride(
 ): Record<string, unknown> {
   if (!model) return payload;
   const { thinking: _thinking, output_config: _outputConfig, ...rest } = payload;
-  return { ...rest, model };
+  const tools = Array.isArray(rest.tools)
+    ? rest.tools.map((tool) => {
+        const { strict: _strict, ...loose } = tool as Record<string, unknown>;
+        return loose;
+      })
+    : rest.tools;
+  return { ...rest, ...(tools !== undefined ? { tools } : {}), model };
 }
 
 export function upstreamBaseUrl(baseUrl: string | undefined): string {

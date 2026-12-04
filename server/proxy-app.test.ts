@@ -172,6 +172,9 @@ describe('Anthropic-compatible gateway', () => {
     expect(sent.thinking).toBeUndefined();
     expect(sent.output_config).toBeUndefined();
     expect(sent.tools).toHaveLength(1);
+    // Strict tool use is a Claude feature; DeepSeek rejects these schemas with it.
+    expect(sent.tools[0].strict).toBeUndefined();
+    expect(sent.tools[0].input_schema).toEqual({ type: 'object' });
     expect(sent.messages).toEqual([{ role: 'user', content: 'hi' }]);
   });
 
