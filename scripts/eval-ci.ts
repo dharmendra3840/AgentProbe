@@ -11,6 +11,12 @@
  *   npm run eval:baseline               # record the current run as the baseline
  *   npm run eval:ci -- --suite my.json  # a suite exported from the app (own baseline)
  *   npm run eval:ci -- --chaos custom:http-500=0.3,slow-3g=40%   # any fault mix
+ *   npm run eval:ci -- --live http://localhost:8787  # a real model via the proxy
+ *
+ * --live sends every case through a running proxy (PROXY_TOKEN from the
+ * environment) and grades llmJudge assertions there too. It has its own
+ * baseline (evals/baseline.live.json): a real model is not the mock, and
+ * comparing one with the other would only ever report noise.
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -25,7 +31,8 @@ import {
   setCustomProbabilities,
 } from '../src/core/chaos/engine';
 import { IdempotencyStore } from '../src/core/reliability/idempotency';
-import { HttpModelTransport } from '../src/core/agent/transport';
+import { fetchStreamer, HttpModelTransport } from '../src/core/agent/transport';
+import { createProxyJudgeClient } from '../src/core/evals/judge-http';
 import { createCaseRunner } from '../src/core/evals/harness';
 import { toBaselineJson, toConsoleSummary, toMarkdown } from '../src/core/evals/report';
 import { runSuite } from '../src/core/evals/runner';
@@ -50,17 +57,21 @@ interface Args {
   chaos: string | null;
   repetitions: number | null;
   suitePath: string | null;
+  /** Proxy base URL; null runs against the mock model. */
+  live: string | null;
 }
 
 function parseArgs(argv: string[]): Args {
   const chaosIndex = argv.indexOf('--chaos');
   const repsIndex = argv.indexOf('--reps');
   const suiteIndex = argv.indexOf('--suite');
+  const liveIndex = argv.indexOf('--live');
   return {
     writeBaseline: argv.includes('--write-baseline'),
     chaos: chaosIndex !== -1 ? (argv[chaosIndex + 1] ?? null) : null,
     repetitions: repsIndex !== -1 ? Number(argv[repsIndex + 1]) : null,
     suitePath: suiteIndex !== -1 ? (argv[suiteIndex + 1] ?? null) : null,
+    live: liveIndex !== -1 ? (argv[liveIndex + 1] ?? null) : null,
   };
 }
 
@@ -69,8 +80,12 @@ function parseArgs(argv: string[]): Args {
  * gets its own, even when its id is `golden`: an edited export of golden must
  * not read, or with --write-baseline overwrite, the real CI baseline.
  */
-function baselinePathFor(suiteId: string, fromFile: boolean): string {
-  return resolve(ROOT, fromFile ? `evals/baseline-${suiteId}.json` : 'evals/baseline.json');
+function baselinePathFor(suiteId: string, fromFile: boolean, live: boolean): string {
+  const suffix = live ? '.live' : '';
+  return resolve(
+    ROOT,
+    fromFile ? `evals/baseline-${suiteId}${suffix}.json` : `evals/baseline${suffix}.json`,
+  );
 }
 
 function loadBaseline(path: string): SuiteResult | null {
@@ -112,6 +127,10 @@ async function main(): Promise<number> {
     return 2;
   }
   if (args.chaos === 'none') args.chaos = null;
+  if (args.live !== null && !/^https?:\/\//.test(args.live)) {
+    console.error('--live needs the proxy URL, e.g. --live http://localhost:8787');
+    return 2;
+  }
 
   // Pin the planted flake unless we are explicitly measuring flakiness, so the
   // gate itself does not flap. `--reps 5` with MOCK_DETERMINISTIC unset is how
@@ -132,18 +151,26 @@ async function main(): Promise<number> {
       return 2;
     }
   }
-  const BASELINE_PATH = baselinePathFor(base.id, Boolean(args.suitePath));
+  const BASELINE_PATH = baselinePathFor(base.id, Boolean(args.suitePath), args.live !== null);
   const suite = args.repetitions ? { ...base, repetitions: args.repetitions } : base;
 
-  const transport = new HttpModelTransport('http://mock.local', createMockStreamer());
+  const proxyToken = process.env.PROXY_TOKEN?.trim() ?? '';
+  const transport = args.live
+    ? new HttpModelTransport(
+        args.live,
+        fetchStreamer,
+        proxyToken ? { authorization: `Bearer ${proxyToken}` } : {},
+      )
+    : new HttpModelTransport('http://mock.local', createMockStreamer());
 
   const runCase = createCaseRunner({
     config: DEFAULT_AGENT,
     transport,
     defaultChaosProfileId: args.chaos,
     // Retry backoff is real time; in CI it is dead time. The reliability logic
-    // is what is under test, not the wall clock.
-    sleep: async () => {},
+    // is what is under test, not the wall clock. A live run keeps the real
+    // wait: skipping a rate limit's retry-after only earns another 429.
+    ...(args.live ? {} : { sleep: async () => {} }),
     createToolContext: () => ({
       notes: new InMemoryNoteStore(SEED_NOTES),
       weather: new FixtureWeatherProvider(),
@@ -154,13 +181,15 @@ async function main(): Promise<number> {
   const startedAt = Date.now();
   console.log(
     `Running ${suite.name}: ${suite.cases.length} cases × ${suite.repetitions} reps` +
-      (args.chaos ? ` under chaos "${args.chaos}"` : ''),
+      (args.chaos ? ` under chaos "${args.chaos}"` : '') +
+      (args.live ? ` against ${args.live}` : ''),
   );
 
   const baseline = args.writeBaseline ? null : loadBaseline(BASELINE_PATH);
   const result = await runSuite({
-    // The mock model gets the scripted judge: deterministic and free, like the gate.
-    judge: createJudge(scriptedJudge),
+    // The mock model gets the scripted judge: deterministic and free, like the
+    // gate. A live run asks the proxy's judge, like the app does.
+    judge: createJudge(args.live ? createProxyJudgeClient(args.live, proxyToken) : scriptedJudge),
     suite,
     runCase,
     baseline,
@@ -185,7 +214,7 @@ async function main(): Promise<number> {
   if (!baseline) {
     console.log('');
     console.log(
-      `No baseline found. Record one with: npm run eval:baseline${args.suitePath ? ` -- --suite ${args.suitePath}` : ''}`,
+      `No baseline found. Record one with: npm run eval:baseline${args.suitePath || args.live ? ' --' : ''}${args.suitePath ? ` --suite ${args.suitePath}` : ''}${args.live ? ` --live ${args.live}` : ''}`,
     );
     return 0;
   }

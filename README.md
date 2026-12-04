@@ -124,6 +124,8 @@ npm run eval:ci -- --suite evals/my-suite.json     # a suite built in the app (C
 MOCK_DETERMINISTIC=0 npm run eval:ci -- --reps 5   # go looking for flakes on purpose
 ```
 
+To measure a real model instead, start the proxy (see below) and add `--live http://localhost:8787` with `PROXY_TOKEN` set. Live runs keep real retry waits, grade `llmJudge` through the proxy, and have their own baseline, `evals/baseline.live.json`: a real model compared with the scripted one would only ever report noise. Expect some golden cases to fail on a real model; the baseline records which, so the gate catches the next change.
+
 That last command is the interesting one:
 
 ```
