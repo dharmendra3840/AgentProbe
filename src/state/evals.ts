@@ -8,11 +8,14 @@
 
 import { create } from 'zustand';
 
+import { findProfile } from '@/core/chaos/engine';
 import { createCaseRunner } from '@/core/evals/harness';
 import { toMarkdown } from '@/core/evals/report';
 import { runSuite as executeSuite, type SuiteProgress } from '@/core/evals/runner';
 import type { SuiteResult } from '@/core/types';
+import { createJudge } from '@/core/evals/judge';
 import { createAgentConfig, createEvalToolContext, createTransport } from '@/runtime/agent';
+import { createJudgeClient } from '@/runtime/judge';
 import {
   getBaseline,
   listSuiteResults,
@@ -99,8 +102,11 @@ export const useEvals = create<EvalsState>((set, get) => ({
       const result = await executeSuite({
         suite,
         runCase,
+        // Scripted with the scripted model, the proxy's /v1/judge when live.
+        judge: createJudge(createJudgeClient(settings)),
         baseline,
         chaosProfileId: settings.chaosProfileId,
+        chaosProfile: findProfile(settings.chaosProfileId),
         signal: controller.signal,
         onProgress: (progress) => set({ progress }),
       });

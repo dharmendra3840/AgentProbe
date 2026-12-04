@@ -15,8 +15,9 @@
  */
 
 import { AgentError } from '../taxonomy';
+import type { BreakerState } from '../types';
 
-export type BreakerState = 'CLOSED' | 'OPEN' | 'HALF_OPEN';
+export type { BreakerState };
 
 export interface BreakerOptions {
   failureThreshold: number;
@@ -95,6 +96,9 @@ export class CircuitBreaker {
       return;
     }
     this.consecutiveFailures += 1;
+    // Already open: a call that started before the trip has failed late. It
+    // must not restart the cooldown, or parallel calls would stretch it.
+    if (this.state === 'OPEN') return;
     if (this.consecutiveFailures >= this.options.failureThreshold) {
       this.trip();
     }

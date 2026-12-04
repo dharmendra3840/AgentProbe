@@ -37,13 +37,12 @@ import {
   StatusDot,
 } from '@/components/ui/primitives';
 import { space, tint, type, useTheme, verdictColor } from '@/constants/design';
-import { findProfile } from '@/core/chaos/engine';
 import { sortByDiffSeverity } from '@/core/evals/baseline';
 import { formatDuration, formatPercent, formatWhen, plural, truncate } from '@/core/format';
 import { formatUsd } from '@/core/pricing';
 import type { CaseResult, DiffVerdict, EvalCase } from '@/core/types';
 import { useEvals } from '@/state/evals';
-import { REPETITION_OPTIONS, useSettings } from '@/state/settings';
+import { REPETITION_OPTIONS, useChaosProfile, useSettings } from '@/state/settings';
 import { isBuiltIn, selectedSuite, useSuites } from '@/state/suites';
 
 
@@ -66,7 +65,7 @@ function EvalsScreen() {
     dropBaseline,
     markdown,
   } = useEvals();
-  const { repetitions, chaosProfileId, useMockModel, suiteId, set } = useSettings();
+  const { repetitions, useMockModel, suiteId, set } = useSettings();
   const [caseFilter, setCaseFilter] = useState<CaseFilter>('all');
 
   // Subscribing to `custom` re-renders when a suite is edited elsewhere.
@@ -95,7 +94,7 @@ function EvalsScreen() {
     if (suitesLoaded) loadBaseline(suite.id).catch(() => {});
   }, [loadBaseline, suite.id, suitesLoaded]);
 
-  const chaosProfile = findProfile(chaosProfileId);
+  const chaosProfile = useChaosProfile();
   const totalRuns = suite.cases.length * repetitions;
 
   const ordered = useMemo(
@@ -398,6 +397,9 @@ function EvalsScreen() {
             <KeyValue label="p95 latency" value={formatDuration(result.p95Ms)} />
             <KeyValue label="Mean cost per run" value={formatUsd(result.meanCostUsd)} />
             <KeyValue label="Total cost" value={formatUsd(result.totalCostUsd)} />
+            {result.judgeCostUsd !== undefined ? (
+              <KeyValue label="Judge cost (separate)" value={formatUsd(result.judgeCostUsd)} />
+            ) : null}
           </Card>
 
           {baselineCard}

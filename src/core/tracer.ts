@@ -18,6 +18,7 @@ import type {
   SpanType,
   StopReason,
   Usage,
+  BreakerMark,
 } from './types';
 
 export interface StartSpanOptions {
@@ -37,6 +38,7 @@ export interface EndSpanOptions {
   model?: ModelId;
   error?: unknown;
   chaosInjected?: string | null;
+  breaker?: BreakerMark;
 }
 
 export interface SpanHandle {
@@ -53,6 +55,8 @@ export interface TracerInit {
   agentVersion: number;
   input: string;
   chaosProfileId?: string | null;
+  /** The run this one replays, if it is a replay. */
+  replayOf?: string;
   status?: RunStatus;
   /** Injectable clock so tests can assert on span geometry deterministically. */
   now?: () => number;
@@ -67,6 +71,7 @@ export class Tracer {
   private readonly agentVersion: number;
   private readonly input: string;
   private readonly chaosProfileId: string | null;
+  private readonly replayOf: string | undefined;
   private readonly startedAt: number;
 
   private status: RunStatus;
@@ -83,6 +88,7 @@ export class Tracer {
     this.agentVersion = init.agentVersion;
     this.input = init.input;
     this.chaosProfileId = init.chaosProfileId ?? null;
+    this.replayOf = init.replayOf;
     this.status = init.status ?? 'running';
     this.startedAt = this.now();
   }
@@ -136,6 +142,7 @@ export class Tracer {
     if (options.chaosInjected !== undefined) {
       span.chaosInjected = options.chaosInjected;
     }
+    if (options.breaker) span.breaker = options.breaker;
 
     if (options.error) {
       const agentError = toAgentError(options.error);
@@ -234,6 +241,7 @@ export class Tracer {
       iterations: this.iterations,
       totalCostUsd: this.totalCostUsd(),
       chaosProfileId: this.chaosProfileId,
+      ...(this.replayOf ? { replayOf: this.replayOf } : {}),
       spans: this.spans.map((span) => ({ ...span })),
     };
   }

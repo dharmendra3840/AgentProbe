@@ -16,6 +16,8 @@ import {
   Badge,
   Button,
   Card,
+  Chip,
+  ChipScroller,
   Note,
   ProgressBar,
   Screen,
@@ -26,14 +28,17 @@ import { space, type, useTheme } from '@/constants/design';
 import {
   ALL_INJECTOR_IDS,
   CHAOS_PROFILES,
+  CUSTOM_PROFILE_ID,
   INJECTOR_DESCRIPTIONS,
   INJECTOR_LABELS,
   PROFILE_DESCRIPTIONS,
   activeInjectors,
-  findProfile,
+  customProfile,
+  resolveProfile,
+  type InjectorProbabilities,
 } from '@/core/chaos/engine';
 import { formatPercent } from '@/core/format';
-import type { ChaosProfile } from '@/core/types';
+import type { ChaosProfile, InjectorId } from '@/core/types';
 import { useEvals } from '@/state/evals';
 import { useRuns } from '@/state/runs';
 import { useSettings } from '@/state/settings';
@@ -41,22 +46,45 @@ import { useSettings } from '@/state/settings';
 function ChaosScreen() {
   const theme = useTheme();
   const chaosProfileId = useSettings((state) => state.chaosProfileId);
+  const customChaos = useSettings((state) => state.customChaos);
   const setSetting = useSettings((state) => state.set);
   const agentBusy = useRuns((state) => state.isRunning);
   const evalsBusy = useEvals((state) => state.isRunning);
 
-  const active = findProfile(chaosProfileId);
-  const activeId = active?.id ?? 'none';
-  const firing = activeInjectors(active);
+  const custom = customProfile(customChaos);
+  const active = resolveProfile(chaosProfileId, custom);
+  // The radio follows the choice, not the effect: Custom stays selected while
+  // every injector is Off, even though nothing is injected yet.
+  const selectedId = chaosProfileId ?? 'none';
+  const editingCustom = selectedId === CUSTOM_PROFILE_ID;
+  const firing = activeInjectors(editingCustom ? custom : active);
   const probabilityById = new Map(firing.map((injector) => [injector.id, injector.probability]));
 
   const select = (profile: ChaosProfile) => {
-    if (profile.id === activeId) return;
+    if (profile.id === selectedId) return;
     setSetting('chaosProfileId', profile.id === 'none' ? null : profile.id);
+    if (profile.id === CUSTOM_PROFILE_ID && activeInjectors(custom).length === 0) {
+      toast('Custom selected. Set how often each fault fires below', 'info');
+      return;
+    }
     toast(
       profile.id === 'none' ? 'Fault injection is off' : `${profile.name} is now active`,
       profile.id === 'none' ? 'info' : 'success',
     );
+  };
+
+  const setProbability = (id: InjectorId, probability: number) => {
+    const next: InjectorProbabilities = { ...customChaos };
+    if (probability > 0) next[id] = probability;
+    else delete next[id];
+    setSetting('customChaos', next);
+  };
+
+  const copyPreset = (profile: ChaosProfile) => {
+    const next: InjectorProbabilities = {};
+    for (const entry of activeInjectors(profile)) next[entry.id] = entry.probability;
+    setSetting('customChaos', next);
+    toast(`Copied ${profile.name}. Adjust it from here`, 'info');
   };
 
   return (
@@ -81,6 +109,10 @@ function ChaosScreen() {
           Faults are injected into every Agent run and every Eval suite until you turn this off.
           Eval results under chaos report a resilience score.
         </Note>
+      ) : editingCustom ? (
+        <Note tone="warn" title="Custom is selected, but every injector is off">
+          No faults are injected until you raise at least one injector below.
+        </Note>
       ) : (
         <Note tone="info" title="No faults are being injected">
           Agent runs and Eval suites behave normally. Pick a profile below to start injecting faults.
@@ -96,8 +128,8 @@ function ChaosScreen() {
 
       <SectionHeader>Profile</SectionHeader>
       <View accessibilityRole="radiogroup" style={{ gap: space.sm }}>
-        {CHAOS_PROFILES.map((profile) => {
-          const selected = profile.id === activeId;
+        {[...CHAOS_PROFILES, custom].map((profile) => {
+          const selected = profile.id === selectedId;
           const injectors = activeInjectors(profile);
           return (
             <Card
@@ -146,6 +178,29 @@ function ChaosScreen() {
       <SectionHeader caption={`${firing.length} of ${ALL_INJECTOR_IDS.length} active`}>
         Injectors
       </SectionHeader>
+      {editingCustom ? (
+        <View style={{ gap: space.xs, marginBottom: space.sm }}>
+          <Text style={[type.caption, { color: theme.textMuted }]}>Start from a preset</Text>
+          <ChipScroller>
+            {CHAOS_PROFILES.filter((profile) => activeInjectors(profile).length > 0).map(
+              (profile) => (
+                <Chip
+                  key={profile.id}
+                  label={profile.name}
+                  selected={false}
+                  onPress={() => copyPreset(profile)}
+                />
+              ),
+            )}
+            <Chip
+              label="All off"
+              selected={false}
+              disabled={firing.length === 0}
+              onPress={() => setSetting('customChaos', {})}
+            />
+          </ChipScroller>
+        </View>
+      ) : null}
       <Card style={{ gap: space.lg }}>
         {ALL_INJECTOR_IDS.map((id) => {
           const probability = probabilityById.get(id) ?? 0;
@@ -179,7 +234,21 @@ function ChaosScreen() {
                   {on ? formatPercent(probability) : 'Off'}
                 </Text>
               </View>
-              <ProgressBar value={probability} color={theme.danger} />
+              {editingCustom ? (
+                <ChipScroller>
+                  {levelsFor(probability).map((level) => (
+                    <Chip
+                      key={level}
+                      label={level === 0 ? 'Off' : formatPercent(level)}
+                      selected={Math.abs(level - probability) < 1e-9}
+                      color={level === 0 ? undefined : theme.danger}
+                      onPress={() => setProbability(id, level)}
+                    />
+                  ))}
+                </ChipScroller>
+              ) : (
+                <ProgressBar value={probability} color={theme.danger} />
+              )}
               <Text style={[type.caption, { color: theme.textMuted }]}>
                 {INJECTOR_DESCRIPTIONS[id]}
               </Text>
@@ -190,11 +259,19 @@ function ChaosScreen() {
 
       <Text style={[type.caption, { color: theme.textFaint, marginTop: space.md }]}>
         Each injector that fires is stamped on the span it hit, so a recovery is something you can
-        point at in the trace rather than assume. Probabilities come from the preset; per-injector
-        sliders are not built.
+        point at in the trace rather than assume. Pick Custom to set each injector’s rate yourself;
+        eval:ci takes the same mix as --chaos custom:http-500=0.3,slow-3g=10%.
       </Text>
     </Screen>
   );
+}
+
+/** Rates offered per injector. A copied preset's odd value gets its own chip. */
+const LEVELS = [0, 0.05, 0.1, 0.25, 0.5, 1];
+function levelsFor(current: number): number[] {
+  return LEVELS.some((level) => Math.abs(level - current) < 1e-9)
+    ? LEVELS
+    : [...LEVELS, current].sort((a, b) => a - b);
 }
 
 export default function Route() {

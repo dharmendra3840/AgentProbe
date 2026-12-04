@@ -25,6 +25,8 @@ export const GOLDEN_SUITE: EvalSuite = {
         { type: 'toolCalled', name: 'getWeather' },
         { type: 'maxIterations', value: 3 },
         { type: 'maxLatencyMs', value: 8_000 },
+        // FR-4.3: graded by Haiku 5.5 when live, by the keyword judge offline.
+        { type: 'llmJudge', rubric: 'Names "Mumbai" and its temperature.' },
       ],
     },
     {

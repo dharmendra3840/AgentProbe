@@ -14,6 +14,7 @@ import { newSuiteResultId } from '../ids';
 import { emptyErrorCounts, isCancellation } from '../taxonomy';
 import type {
   AssertionResult,
+  ChaosProfile,
   CaseResult,
   CaseVerdict,
   ErrorClass,
@@ -23,6 +24,7 @@ import type {
   SuiteResult,
 } from '../types';
 import { describeAssertion, evaluateAssertions, type JudgeFn } from './assertions';
+import { judgeCostUsd } from './judge';
 import { diffAgainstBaseline } from './baseline';
 
 export interface SuiteProgress {
@@ -42,6 +44,8 @@ export interface RunSuiteParams {
   judge?: JudgeFn;
   baseline?: SuiteResult | null;
   chaosProfileId?: string | null;
+  /** The profile itself, recorded on the result so a custom mix is reproducible. */
+  chaosProfile?: ChaosProfile | null;
   onProgress?: (progress: SuiteProgress) => void;
   onCaseComplete?: (result: CaseResult) => void;
   signal?: AbortSignal;
@@ -167,7 +171,12 @@ export async function runSuite(params: RunSuiteParams): Promise<SuiteResult> {
 
   const durations = allRuns.map((run) => run.durationMs);
   const totalCostUsd = allRuns.reduce((sum, run) => sum + run.totalCostUsd, 0);
+  const gradingCostUsd = judgeCostUsd(allRuns);
+  const judged = allRuns.some((run) => run.spans.some((span) => span.type === 'judge'));
   const chaosProfileId = params.chaosProfileId ?? null;
+  const chaosInjectors = params.chaosProfile
+    ? params.chaosProfile.injectors.filter((entry) => entry.enabled && entry.probability > 0)
+    : undefined;
 
   const result: SuiteResult = {
     id: newSuiteResultId(),
@@ -176,6 +185,8 @@ export async function runSuite(params: RunSuiteParams): Promise<SuiteResult> {
     startedAt,
     endedAt: now(),
     chaosProfileId,
+    ...(chaosInjectors && chaosInjectors.length ? { chaosInjectors } : {}),
+    ...(judged ? { judgeCostUsd: gradingCostUsd } : {}),
     passRate: caseResults.length ? passing / caseResults.length : 0,
     flakeRate: caseResults.length ? flaky / caseResults.length : 0,
     // Run-level rather than case-level: under 30% fault injection the

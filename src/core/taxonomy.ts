@@ -83,6 +83,25 @@ export function classifyStatus(status: number): ErrorClass {
   return 'unknown';
 }
 
+/**
+ * Phrases a provider uses when its content filter blocks a prompt before the
+ * model runs. Claude reports a refusal as a stop reason; gateways in front of
+ * other models answer with a 4xx instead, and that is the same outcome.
+ */
+const CONTENT_FILTER_HINTS = ['content_filter', 'content policy', 'content_policy'];
+
+/**
+ * HTTP failure -> taxonomy, reading the body as well as the status: a 400
+ * that says the prompt was filtered is a refusal, not an unknown failure.
+ */
+export function classifyResponse(status: number, body: string): ErrorClass {
+  const text = body.toLowerCase();
+  if (status >= 400 && status < 500 && status !== 429 && status !== 408) {
+    if (CONTENT_FILTER_HINTS.some((hint) => text.includes(hint))) return 'refusal';
+  }
+  return classifyStatus(status);
+}
+
 const NETWORK_HINTS = [
   'network request failed',
   'fetch failed',

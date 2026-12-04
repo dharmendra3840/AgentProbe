@@ -239,7 +239,13 @@ export async function evaluateAssertion(
 
     case 'llmJudge': {
       if (!judge) return fail(assertion, 'no judge configured');
-      const verdict = await judge(assertion.rubric, run);
+      let verdict: JudgeVerdict;
+      try {
+        verdict = await judge(assertion.rubric, run);
+      } catch (err) {
+        // An unreachable judge fails this assertion, not the whole suite.
+        return fail(assertion, `judge unavailable: ${err instanceof Error ? err.message : String(err)}`);
+      }
       const threshold = assertion.threshold ?? 0.7;
       return verdict.pass && verdict.score >= threshold
         ? pass(assertion, `score ${verdict.score.toFixed(2)}: ${verdict.reason}`)

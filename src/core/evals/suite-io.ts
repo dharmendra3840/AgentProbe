@@ -387,7 +387,7 @@ export const ASSERTION_CATALOG: Record<AssertionType, AssertionSpec> = {
   llmJudge: {
     label: 'Judged by a model',
     group: 'Judge',
-    help: 'A second model grades the answer against a rubric. No judge is configured yet, so this fails until one is.',
+    help: 'A second, cheaper model (Haiku 5.5, through the proxy) grades the answer against your rubric; its cost is reported separately. With the scripted model, a free keyword-match judge stands in: put the words the answer must contain in the rubric, in "quotes" for exact phrases.',
     fields: [
       { key: 'rubric', label: 'Rubric', kind: 'multiline', placeholder: 'Answers in one sentence and names both cities.' },
       { key: 'threshold', label: 'Pass score (0–1)', kind: 'number', placeholder: '0.7' },

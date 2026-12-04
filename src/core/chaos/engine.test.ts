@@ -7,8 +7,14 @@ import {
   ChaosEngine,
   INJECTOR_DESCRIPTIONS,
   INJECTOR_LABELS,
+  CUSTOM_PROFILE_ID,
+  customProfile,
   emptyProfile,
   findProfile,
+  getCustomProfile,
+  parseCustomSpec,
+  resolveProfile,
+  setCustomProbabilities,
 } from './engine';
 
 const profile = (id: string, probability: number): ChaosProfile => ({
@@ -105,5 +111,57 @@ describe('presets', () => {
   it('the "everything" profile excludes offline, which would mask every other fault', () => {
     const everything = CHAOS_PROFILES.find((p) => p.id === 'everything');
     expect(everything?.injectors.map((i) => i.id)).not.toContain('offline');
+  });
+});
+
+describe('custom profile', () => {
+  it('resolves from a given mix without touching the module copy', () => {
+    setCustomProbabilities({});
+    expect(resolveProfile('custom', { offline: 0.2 })?.injectors.find((e) => e.id === 'offline')?.probability).toBe(0.2);
+    expect(resolveProfile('custom', {})).toBeNull();
+    expect(findProfile('custom')).toBeNull();
+    expect(resolveProfile('brownout', {})?.id).toBe('brownout');
+    expect(resolveProfile(null, { offline: 1 })).toBeNull();
+  });
+
+  it('covers every injector and clamps probabilities to 0..1', () => {
+    const custom = customProfile({ 'http-500': 0.3, 'slow-3g': 7, offline: -1 });
+    expect(custom.id).toBe(CUSTOM_PROFILE_ID);
+    expect(custom.injectors.map((entry) => entry.id)).toEqual(ALL_INJECTOR_IDS);
+    const byId = Object.fromEntries(custom.injectors.map((entry) => [entry.id, entry.probability]));
+    expect(byId['http-500']).toBe(0.3);
+    expect(byId['slow-3g']).toBe(1);
+    expect(byId.offline).toBe(0);
+  });
+
+  it('resolves through findProfile like any preset', () => {
+    setCustomProbabilities({ 'stream-truncate': 0.5 });
+    const found = findProfile(CUSTOM_PROFILE_ID);
+    expect(found).toBe(getCustomProfile());
+    expect(new ChaosEngine(found, () => 0.4).shouldTruncateStream()).toBe(true);
+    expect(new ChaosEngine(found, () => 0.6).shouldTruncateStream()).toBe(false);
+  });
+
+  it('counts as no chaos when every injector is at zero', () => {
+    // Otherwise a run with nothing injected would report a resilience score.
+    setCustomProbabilities({});
+    expect(findProfile(CUSTOM_PROFILE_ID)).toBeNull();
+    setCustomProbabilities({ 'http-500': 0 });
+    expect(findProfile(CUSTOM_PROFILE_ID)).toBeNull();
+  });
+
+  it('parses the command-line form, as fractions or percentages', () => {
+    const parsed = parseCustomSpec('custom:http-500=0.3,slow-3g=40%,tool-timeout=1');
+    const byId = Object.fromEntries(parsed.injectors.map((entry) => [entry.id, entry.probability]));
+    expect(byId).toMatchObject({ 'http-500': 0.3, 'slow-3g': 0.4, 'tool-timeout': 1, offline: 0 });
+  });
+
+  it.each([
+    ['custom:', /at least one injector/],
+    ['custom:http-501=0.3', /Unknown injector "http-501"/],
+    ['custom:http-500=1.5', /not a probability/],
+    ['custom:http-500=lots', /not a probability/],
+  ])('rejects %s with a message naming the problem', (spec, pattern) => {
+    expect(() => parseCustomSpec(spec)).toThrow(pattern);
   });
 });

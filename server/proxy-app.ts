@@ -19,9 +19,16 @@
  * Kept free of `serve()` so tests drive it through `app.fetch()`.
  */
 
+import Anthropic from '@anthropic-ai/sdk';
 import { Hono } from 'hono';
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import { z } from 'zod';
 
-export const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
+import { JudgeTranscriptSchema, MAX_RUBRIC_CHARS } from '../src/core/evals/judge';
+import { createJudgeCaller, JudgeCallError } from './judge';
+
+export const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
+export const ANTHROPIC_URL = `${ANTHROPIC_BASE_URL}/v1/messages`;
 const API_VERSION = '2023-06-01';
 
 export const ALLOWED_MODELS = new Set([
@@ -50,12 +57,30 @@ const FORWARDED_FIELDS = [
 ] as const;
 
 export interface ProxyOptions {
+  /** Sent as `x-api-key`, the way api.anthropic.com expects it. */
   apiKey: string | undefined;
+  /**
+   * Sent as `Authorization: Bearer`, the way most Anthropic-compatible
+   * gateways expect it. Either credential is enough.
+   */
+  authToken?: string;
+  /** An Anthropic-compatible gateway to call instead of api.anthropic.com. */
+  baseUrl?: string;
+  /**
+   * Run every request on this model instead of the one the app asked for.
+   * The app still has to ask for an allowed model; only the upstream changes.
+   */
+  model?: string;
   /** When set, every model request must present it. */
   token?: string;
   /** Injectable for tests. */
   fetch?: typeof fetch;
 }
+
+const JudgeRequestSchema = z.object({
+  rubric: z.string().trim().min(1).max(MAX_RUBRIC_CHARS),
+  transcript: JudgeTranscriptSchema,
+});
 
 function errorBody(type: string, message: string) {
   return { error: { type, message } };
@@ -130,8 +155,41 @@ export function sanitizeRequest(
   return { ok: true, payload };
 }
 
+/**
+ * Swaps in the operator's model. The app built `thinking`, `output_config`
+ * and `strict` tools for the Claude model it asked for; another model may
+ * reject any of them with a 400, so they are dropped rather than guessed at.
+ * Without `strict` the app's Zod check on every tool input still holds, so a
+ * malformed call fails validation instead of reaching a tool.
+ */
+export function withModelOverride(
+  payload: Record<string, unknown>,
+  model: string | undefined,
+): Record<string, unknown> {
+  if (!model) return payload;
+  const { thinking: _thinking, output_config: _outputConfig, ...rest } = payload;
+  const tools = Array.isArray(rest.tools)
+    ? rest.tools.map((tool) => {
+        const { strict: _strict, ...loose } = tool as Record<string, unknown>;
+        return loose;
+      })
+    : rest.tools;
+  return { ...rest, ...(tools !== undefined ? { tools } : {}), model };
+}
+
+export function upstreamBaseUrl(baseUrl: string | undefined): string {
+  return (baseUrl?.trim() || ANTHROPIC_BASE_URL).replace(/\/+$/, '');
+}
+
 export function createProxyApp(options: ProxyOptions) {
   const upstreamFetch = options.fetch ?? fetch;
+  const baseUrl = upstreamBaseUrl(options.baseUrl);
+  const credentialed = Boolean(options.apiKey || options.authToken);
+  const credentialHeaders: Record<string, string> = options.apiKey
+    ? { 'x-api-key': options.apiKey }
+    : options.authToken
+      ? { authorization: `Bearer ${options.authToken}` }
+      : {};
   const app = new Hono();
 
   const authorized = (header: string | undefined) => {
@@ -148,7 +206,7 @@ export function createProxyApp(options: ProxyOptions) {
       mode: 'proxy',
       tokenRequired: Boolean(options.token),
       authorized: authorized(c.req.header('authorization')),
-      keyConfigured: Boolean(options.apiKey),
+      keyConfigured: credentialed,
     }),
   );
 
@@ -160,11 +218,11 @@ export function createProxyApp(options: ProxyOptions) {
       );
     }
 
-    if (!options.apiKey) {
+    if (!credentialed) {
       return c.json(
         errorBody(
           'configuration_error',
-          'ANTHROPIC_API_KEY is not set on the proxy. Start the mock server instead: npm run mock:server',
+          'Neither ANTHROPIC_API_KEY nor ANTHROPIC_AUTH_TOKEN is set on the proxy. Start the mock server instead: npm run mock:server',
         ),
         500,
       );
@@ -194,14 +252,14 @@ export function createProxyApp(options: ProxyOptions) {
 
     let upstream: Response;
     try {
-      upstream = await upstreamFetch(ANTHROPIC_URL, {
+      upstream = await upstreamFetch(`${baseUrl}/v1/messages`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          'x-api-key': options.apiKey,
+          ...credentialHeaders,
           'anthropic-version': API_VERSION,
         },
-        body: JSON.stringify(checked.payload),
+        body: JSON.stringify(withModelOverride(checked.payload, options.model)),
         // Stop billing for a stream the phone has already walked away from.
         signal: c.req.raw.signal,
       });
@@ -230,6 +288,81 @@ export function createProxyApp(options: ProxyOptions) {
         connection: 'keep-alive',
       },
     });
+  });
+
+  // Grades one transcript against a rubric (FR-4.3). The body carries only
+  // the rubric and the transcript; model, prompt and budget are fixed here.
+  const judge = credentialed
+    ? createJudgeCaller(
+        new Anthropic({
+          // null, not undefined: undefined makes the SDK read the environment.
+          apiKey: options.apiKey ?? null,
+          authToken: options.apiKey ? null : (options.authToken ?? null),
+          baseURL: baseUrl,
+          ...(options.fetch ? { fetch: options.fetch } : {}),
+          // One verdict is cheap to redo; the app shows a judge failure as a
+          // failed assertion, so a short wait beats a long hang.
+          maxRetries: 2,
+          timeout: 60_000,
+        }),
+        options.model,
+      )
+    : null;
+
+  app.post('/v1/judge', async (c) => {
+    if (!authorized(c.req.header('authorization'))) {
+      return c.json(
+        errorBody('authentication_error', 'Missing or wrong proxy token. Set it in the app under Settings.'),
+        401,
+      );
+    }
+    if (!judge) {
+      return c.json(
+        errorBody('configuration_error', 'Neither ANTHROPIC_API_KEY nor ANTHROPIC_AUTH_TOKEN is set on the proxy.'),
+        500,
+      );
+    }
+
+    const declared = Number(c.req.header('content-length') ?? 0);
+    if (declared > MAX_BODY_BYTES) {
+      return c.json(errorBody('invalid_request_error', 'Request body too large.'), 413);
+    }
+    let body: unknown;
+    try {
+      const raw = await c.req.text();
+      if (raw.length > MAX_BODY_BYTES) {
+        return c.json(errorBody('invalid_request_error', 'Request body too large.'), 413);
+      }
+      body = JSON.parse(raw);
+    } catch {
+      return c.json(errorBody('invalid_request_error', 'Request body is not valid JSON.'), 400);
+    }
+
+    const parsed = JudgeRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return c.json(
+        errorBody('invalid_request_error', `${issue.path.join('.') || 'body'}: ${issue.message}`),
+        400,
+      );
+    }
+
+    try {
+      const result = await judge(parsed.data.rubric, parsed.data.transcript);
+      return c.json(result);
+    } catch (err) {
+      if (err instanceof JudgeCallError) {
+        return c.json(errorBody('judge_error', err.message), err.status as 502);
+      }
+      if (err instanceof Anthropic.APIError) {
+        // Same status as upstream, so the app can tell a rate limit from an outage.
+        // 529 (overloaded) has no Hono type; 503 tells the app the same thing.
+        const upstream = err.status ?? 502;
+        const status = (upstream === 529 ? 503 : upstream) as ContentfulStatusCode;
+        return c.json(errorBody('upstream_error', err.message), status);
+      }
+      return c.json(errorBody('api_error', `Judge call failed: ${String(err)}`), 502);
+    }
   });
 
   return app;

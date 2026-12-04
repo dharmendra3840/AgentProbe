@@ -4,6 +4,7 @@ import {
   AgentError,
   CancelledError,
   classifyError,
+  classifyResponse,
   classifyStatus,
   emptyErrorCounts,
   ERROR_CLASSES,
@@ -38,6 +39,20 @@ describe('isRetryable', () => {
     expect(isRetryable('refusal')).toBe(false);
     expect(isRetryable('budget_exceeded')).toBe(false);
     expect(isRetryable('loop_limit')).toBe(false);
+  });
+});
+
+describe('classifyResponse', () => {
+  it('reads a filtered prompt as a refusal', () => {
+    const body =
+      '{"error":{"type":"invalid_request_error","message":"The model provider refused this prompt under its content policy.","code":"content_filtered"}}';
+    expect(classifyResponse(400, body)).toBe('refusal');
+  });
+
+  it('falls back to the status for anything else', () => {
+    expect(classifyResponse(400, '{"error":{"message":"bad schema"}}')).toBe('unknown');
+    expect(classifyResponse(429, 'content policy')).toBe('rate_limit');
+    expect(classifyResponse(500, 'content_filter')).toBe('network');
   });
 });
 

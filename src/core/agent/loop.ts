@@ -43,7 +43,15 @@ export interface RunAgentParams {
   /** Defaults to the built-in set filtered by `config.toolNames`. */
   tools?: ToolDefinition[];
   chaos?: ChaosEngine;
+  /**
+   * Per-tool breakers. The app passes one registry for every Agent run, so a
+   * tool that keeps failing stays open for its cooldown across runs. Left out
+   * (the eval harness), each run gets fresh breakers and cases stay independent.
+   */
+  breakers?: BreakerRegistry;
   runId?: string;
+  /** Marks the run as a replay of this run id (FR-2.6). */
+  replayOf?: string;
   signal?: AbortSignal;
   /** Fires on every tracer mutation — drives the live timeline. */
   onUpdate?: (run: Run) => void;
@@ -73,6 +81,7 @@ export async function runAgent(params: RunAgentParams): Promise<Run> {
     agentVersion: config.version,
     input,
     chaosProfileId: chaos.profileId,
+    replayOf: params.replayOf,
     now: params.now,
   });
   const unsubscribe = params.onUpdate ? tracer.subscribe(params.onUpdate) : undefined;
@@ -83,7 +92,7 @@ export async function runAgent(params: RunAgentParams): Promise<Run> {
 
   const deadline = new Deadline(config.maxRunMs, params.now);
   const budget = new BudgetGuard(config.maxCostUsd);
-  const breakers = new BreakerRegistry();
+  const breakers = params.breakers ?? new BreakerRegistry();
 
   const messages: Message[] = [{ role: 'user', content: input }];
   const outputParts: string[] = [];
@@ -183,6 +192,16 @@ export async function runAgent(params: RunAgentParams): Promise<Run> {
     // dashboard, and conflating them hides real breakage behind our own caps.
     const aborted =
       agentError.taxonomy === 'loop_limit' || agentError.taxonomy === 'budget_exceeded';
+
+    // A provider's content filter blocking the prompt ends the run the same
+    // way a model's own refusal does, so traces and evals read it as one.
+    if (agentError.taxonomy === 'refusal') {
+      return tracer.finish('failed', {
+        stopReason: 'refusal',
+        refusalCategory: 'content_filter',
+        output: outputParts.join('\n\n'),
+      });
+    }
 
     return tracer.finish(aborted ? 'aborted' : 'failed', {
       output: outputParts.join('\n\n'),

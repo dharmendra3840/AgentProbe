@@ -23,6 +23,7 @@ import {
   type,
   useTheme,
 } from '@/constants/design';
+import { BREAKER_LABELS, breakerColor } from '@/components/breaker-panel';
 import { formatDuration, formatPercent } from '@/core/format';
 import { cacheHitRate, formatUsd } from '@/core/pricing';
 import { ERROR_LABELS } from '@/core/taxonomy';
@@ -74,6 +75,12 @@ function readModelTurn(span: Span): ModelTurnView | null {
   }
   return view.text || view.thinking || view.toolCalls.length ? view : null;
 }
+
+const BREAKER_EVENT_LABELS = {
+  tripped: 'Breaker opened',
+  blocked: 'Refused: breaker open',
+  recovered: 'Breaker closed again',
+} as const;
 
 export function SpanDetailSheet({
   span,
@@ -152,6 +159,13 @@ export function SpanDetailSheet({
               {span.status === 'error' ? <Badge label="Failed" color={theme.danger} /> : null}
               {span.status === 'aborted' ? <Badge label="Cut short" color={theme.textFaint} /> : null}
               {chaosLabel ? <Badge label={`Chaos: ${chaosLabel}`} color={theme.danger} icon="flash" /> : null}
+              {span.breaker?.event ? (
+                <Badge
+                  label={BREAKER_EVENT_LABELS[span.breaker.event]}
+                  color={span.breaker.event === 'recovered' ? theme.success : theme.danger}
+                  icon="git-branch-outline"
+                />
+              ) : null}
             </View>
           </View>
           <IconButton icon="close" label="Close span details" onPress={onClose} />
@@ -185,6 +199,13 @@ export function SpanDetailSheet({
               <KeyValue label="Attempt" value={`#${span.attempt}`} color={theme.warning} />
             ) : null}
             {span.model ? <KeyValue label="Model" value={span.model} mono /> : null}
+            {span.breaker ? (
+              <KeyValue
+                label="Breaker after"
+                value={`${BREAKER_LABELS[span.breaker.state]} · ${span.breaker.failures} of 3 in a row`}
+                color={breakerColor(span.breaker.state, theme)}
+              />
+            ) : null}
             {span.error ? (
               <KeyValue
                 label="Failure class"

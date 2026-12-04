@@ -119,9 +119,12 @@ Runs 20 cases × 3 repetitions against an in-process scripted model: no API spen
 
 ```bash
 npm run eval:ci -- --chaos brownout                # resilience under fault injection
+npm run eval:ci -- --chaos custom:http-500=0.3,slow-3g=10%   # your own mix (also editable in the Chaos tab)
 npm run eval:ci -- --suite evals/my-suite.json     # a suite built in the app (Copy JSON)
 MOCK_DETERMINISTIC=0 npm run eval:ci -- --reps 5   # go looking for flakes on purpose
 ```
+
+To measure a real model instead, start the proxy (see below) and add `--live http://localhost:8787` with `PROXY_TOKEN` set. Live runs keep real retry waits, grade `llmJudge` through the proxy, and have their own baseline, `evals/baseline.live.json`: a real model compared with the scripted one would only ever report noise. Expect some golden cases to fail on a real model; the baseline records which, so the gate catches the next change.
 
 That last command is the interesting one:
 
@@ -152,6 +155,22 @@ There is no field for the key in the app, on purpose. The address is plain `http
 The app offers the current models — Opus 5.5, Sonnet 5.5 and Haiku 5.5 — and falls back down that list during an outage. Older model ids still price and label correctly in stored or imported traces. Not every model takes the same request (Haiku 4.5 has no adaptive thinking or effort setting), so the transport builds the body per model.
 
 The proxy is also where the key's limits are enforced, because a client cannot be trusted with them: a **shared token** (without one, anyone on your network can spend the key — the proxy warns at startup), a **model allowlist**, an **output-token cap**, a body-size limit, and a request **rebuilt from an allowlist of fields** rather than forwarded — so a modified client cannot add server tools that bill per use, or ask for a 128K completion on a model nobody approved.
+
+The proxy also serves `POST /v1/judge` for `llmJudge` assertions (FR-4.3). The app sends only a rubric and the run's transcript; the proxy builds the request itself (fixed prompt, Claude Haiku 5.5, structured outputs returning `{ pass, score, reason }`), so the route can grade and do nothing else. Judge spend is reported beside the agent's cost, never inside it.
+
+### Through an Anthropic-compatible gateway
+
+The proxy can call a gateway that speaks the Messages API instead of api.anthropic.com, and run every request on a model of your choice:
+
+```bash
+export ANTHROPIC_BASE_URL=https://gateway.example/api   # the gateway's Anthropic-compatible base URL
+export ANTHROPIC_AUTH_TOKEN=...                          # sent as Authorization: Bearer
+export PROXY_MODEL=some-model-id                         # optional: replaces the model the app asked for
+export PROXY_TOKEN=pick-a-long-random-string
+npm run proxy
+```
+
+The app still asks for a Claude model, so the allowlist and every other limit apply unchanged; only the upstream model is swapped. With `PROXY_MODEL` set, the Claude-only `thinking` and `output_config` fields are dropped, and the judge asks for its JSON verdict in the prompt and validates it against the same schema instead of using structured outputs. Cost figures in the app use Claude pricing, so they read $0 or wrong for another model. A gateway sees every prompt and answer: send it test data only.
 
 ---
 
@@ -245,8 +264,7 @@ Stated plainly rather than left to be discovered. Full detail in [RELIABILITY.md
 
 - **The `everything` chaos profile averages 77%, not 100%** — it corrupts tool semantics, which no retry policy can recover from.
 - **The mock model cannot measure model quality.** It tests everything *around* the model — the SSE parser, turn-taking, retry sequencing, schema validation, idempotency, budgets. Live-model evaluation belongs in a nightly job, which isn't built.
-- **`llmJudge` fails closed** — implemented and tested, but no judge is wired by default, so a suite using it reports "no judge configured" rather than silently passing.
-- **Chaos probabilities are six presets**, not per-injector sliders.
+- **The offline judge is a keyword match.** With the scripted model, `llmJudge` assertions are graded by a free, deterministic keyword judge (labelled "scripted" on every verdict). Real grading needs live mode, where the proxy's `/v1/judge` calls Haiku 5.5.
 - **No remote crash sink.** Crashes are written to a local log with the active run ID, kept across restarts, and listed on the Dashboard; Sentry is not connected.
 - **On-device evals use fixture tools.** The golden suite runs against the same in-memory notes and fixture weather as CI, rebuilt for every repetition — so it works offline, never writes test notes into your real ones, and measures the agent rather than the weather. Ad-hoc runs on the Agent tab use the real tools.
 - **History is bounded.** The newest 500 runs and 50 suite results are kept on the device; older ones are dropped.
